@@ -2,7 +2,17 @@ import L from "leaflet";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type AuthUser, HttpError, type MapPoint, syncSighting } from "./api";
 import { compressPhoto } from "./compress";
-import { enqueueOffline, listOfflineQueue, type QueuedSighting, removeOffline } from "./db";
+import {
+  type CachedSpecies,
+  enqueueOffline,
+  listCachedSpecies,
+  listOfflineQueue,
+  type QueuedSighting,
+  removeOffline,
+  saveCachedSpecies,
+} from "./db";
+import { extractExif } from "./exif";
+import { Lightbox } from "./Lightbox";
 
 const CACHED_USER_KEY = "gmf_cached_user_v1";
 const CACHED_LOG_KEY = "gmf_cached_log_v1";
@@ -105,11 +115,62 @@ function confClass(pct: number) {
   return "conf-fill low";
 }
 
+function popupHtml(p: MapPoint): string {
+  return (
+    `<div style="min-width:170px"><strong>${p.commonName}</strong><br/><em style="opacity:.8">${p.scientificName}</em>` +
+    (p.localNameBn ? `<br/>${p.localNameBn}` : "") +
+    `<br/><small style="opacity:.7">${p.taxonGroup} · ${p.habitat}${p.fuzzed ? " · approx. area" : ""}</small></div>`
+  );
+}
+
+function makeSpiderIcon(p: MapPoint): L.DivIcon {
+  const cls = p.fuzzed ? "spider-thumb warn" : "spider-thumb";
+  const inner = p.thumbUrl
+    ? `<img src="${p.thumbUrl}" alt="" />`
+    : `<span>${p.commonName.slice(0, 2).toUpperCase()}</span>`;
+  return L.divIcon({ className: "", html: `<div class="${cls}">${inner}</div>`, iconSize: [38, 38], iconAnchor: [19, 19] });
+}
+
 function MapCanvas({ points, focusId }: { points: MapPoint[]; focusId?: string | null }) {
   const elRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
-  const markersRef = useRef<Map<string, L.CircleMarker>>(new Map());
+  const spiderRef = useRef<L.LayerGroup | null>(null);
+  const markersRef = useRef<Map<string, L.Layer>>(new Map());
+  const spiderKeyRef = useRef<string | null>(null);
+  const pointsRef = useRef<MapPoint[]>(points);
+  const renderClustersRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    pointsRef.current = points;
+  }, [points]);
+
+  const spiderfyGroup = useCallback((groupKey: string, items: MapPoint[]) => {
+    const map = mapRef.current;
+    const sp = spiderRef.current;
+    if (!map || !sp) return;
+    sp.clearLayers();
+    spiderKeyRef.current = groupKey;
+    const avgLat = items.reduce((s, p) => s + p.lat, 0) / items.length;
+    const avgLng = items.reduce((s, p) => s + p.lng, 0) / items.length;
+    const centerPx = map.latLngToLayerPoint([avgLat, avgLng]);
+    const radius = Math.min(125, Math.max(54, 24 + items.length * 10));
+
+    items.forEach((p, idx) => {
+      const angle = (2 * Math.PI * idx) / items.length - Math.PI / 2;
+      const targetPx = L.point(centerPx.x + radius * Math.cos(angle), centerPx.y + radius * Math.sin(angle));
+      const targetLatLng = map.layerPointToLatLng(targetPx);
+      L.polyline([[avgLat, avgLng], targetLatLng], {
+        color: p.fuzzed ? "#fbbf24" : "#34d399",
+        weight: 1.5,
+        opacity: 0.65,
+        dashArray: "4 4",
+      }).addTo(sp);
+      const m = L.marker(targetLatLng, { icon: makeSpiderIcon(p) }).bindPopup(popupHtml(p));
+      m.addTo(sp);
+      markersRef.current.set(p.id, m);
+    });
+  }, []);
 
   useEffect(() => {
     if (!elRef.current || mapRef.current) return;
@@ -119,47 +180,114 @@ function MapCanvas({ points, focusId }: { points: MapPoint[]; focusId?: string |
       maxZoom: 19,
     }).addTo(map);
     layerRef.current = L.layerGroup().addTo(map);
+    spiderRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
+
+    const onZoomOrClick = () => {
+      spiderRef.current?.clearLayers();
+      spiderKeyRef.current = null;
+      renderClustersRef.current();
+    };
+    map.on("zoomend", onZoomOrClick);
+    map.on("click", () => {
+      spiderRef.current?.clearLayers();
+      spiderKeyRef.current = null;
+    });
+
     return () => {
       map.remove();
       mapRef.current = null;
     };
   }, []);
 
-  useEffect(() => {
+  const renderClusters = useCallback(() => {
+    const map = mapRef.current;
     const group = layerRef.current;
-    if (!group) return;
+    if (!map || !group) return;
     group.clearLayers();
     markersRef.current.clear();
-    for (const p of points) {
-      const marker = L.circleMarker([p.lat, p.lng], {
-        radius: 9,
-        color: p.fuzzed ? "#fbbf24" : "#34d399",
-        fillColor: p.fuzzed ? "#fbbf24" : "#34d399",
-        fillOpacity: 0.72,
-        weight: 2,
-      });
-      marker.bindPopup(
-        `<div style="min-width:170px"><strong>${p.commonName}</strong><br/><em style="opacity:.8">${p.scientificName}</em>` +
-          (p.localNameBn ? `<br/>${p.localNameBn}` : "") +
-          `<br/><small style="opacity:.7">${p.taxonGroup} · ${p.habitat}${p.fuzzed ? " · approx. area" : ""}</small></div>`
-      );
-      marker.addTo(group);
-      markersRef.current.set(p.id, marker);
+
+    const pts = pointsRef.current;
+    const clusters: { key: string; px: L.Point; items: MapPoint[] }[] = [];
+    for (const p of pts) {
+      const px = map.latLngToLayerPoint([p.lat, p.lng]);
+      const match = clusters.find((c) => c.px.distanceTo(px) <= 36);
+      if (match) match.items.push(p);
+      else clusters.push({ key: p.id, px, items: [p] });
     }
-    if (points.length > 0 && mapRef.current) {
+
+    for (const c of clusters) {
+      if (c.items.length === 1) {
+        const p = c.items[0];
+        const marker = L.circleMarker([p.lat, p.lng], {
+          radius: 9,
+          color: p.fuzzed ? "#fbbf24" : "#34d399",
+          fillColor: p.fuzzed ? "#fbbf24" : "#34d399",
+          fillOpacity: 0.78,
+          weight: 2,
+        }).bindPopup(popupHtml(p));
+        marker.addTo(group);
+        markersRef.current.set(p.id, marker);
+      } else {
+        const avgLat = c.items.reduce((s, p) => s + p.lat, 0) / c.items.length;
+        const avgLng = c.items.reduce((s, p) => s + p.lng, 0) / c.items.length;
+        const hasFuzzed = c.items.some((p) => p.fuzzed);
+        const icon = L.divIcon({
+          className: "",
+          html: `<div class="cluster-pin ${hasFuzzed ? "warn" : ""}">${c.items.length}</div>`,
+          iconSize: [40, 40],
+          iconAnchor: [20, 20],
+        });
+        const cm = L.marker([avgLat, avgLng], { icon }).on("click", (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          const uniqueCoords = new Set(c.items.map((x) => `${x.lat.toFixed(4)},${x.lng.toFixed(4)}`));
+          if (uniqueCoords.size > 1 && map.getZoom() < 16) {
+            const b = L.latLngBounds(c.items.map((x) => [x.lat, x.lng] as [number, number]));
+            map.fitBounds(b.pad(0.35), { maxZoom: 17 });
+          } else {
+            if (spiderKeyRef.current === c.key) {
+              spiderRef.current?.clearLayers();
+              spiderKeyRef.current = null;
+            } else {
+              spiderfyGroup(c.key, c.items);
+            }
+          }
+        });
+        cm.addTo(group);
+        for (const p of c.items) markersRef.current.set(p.id, cm);
+      }
+    }
+  }, [spiderfyGroup]);
+
+  renderClustersRef.current = renderClusters;
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    spiderRef.current?.clearLayers();
+    spiderKeyRef.current = null;
+    if (points.length > 0) {
       const bounds = L.latLngBounds(points.map((p) => [p.lat, p.lng] as [number, number]));
-      mapRef.current.fitBounds(bounds.pad(0.25), { maxZoom: 14 });
+      map.fitBounds(bounds.pad(0.28), { maxZoom: 14 });
     }
-  }, [points]);
+    renderClusters();
+  }, [points, renderClusters]);
 
   useEffect(() => {
     if (!focusId || !mapRef.current) return;
+    const map = mapRef.current;
+    const p = pointsRef.current.find((x) => x.id === focusId);
+    if (!p) return;
+    map.setView([p.lat, p.lng], Math.max(map.getZoom(), 14), { animate: true });
+    // Find any stacked siblings near this pin and spiderfy so the exact thumbnail opens cleanly.
+    const targetPx = map.latLngToLayerPoint([p.lat, p.lng]);
+    const stacked = pointsRef.current.filter((x) => map.latLngToLayerPoint([x.lat, x.lng]).distanceTo(targetPx) <= 36);
+    if (stacked.length > 1) {
+      spiderfyGroup(stacked[0].id, stacked);
+    }
     const m = markersRef.current.get(focusId);
-    if (!m) return;
-    mapRef.current.setView(m.getLatLng(), Math.max(mapRef.current.getZoom(), 14), { animate: true });
-    m.openPopup();
-  }, [focusId]);
+    if (m && "openPopup" in m) (m as L.Marker | L.CircleMarker).openPopup();
+  }, [focusId, spiderfyGroup]);
 
   return <div ref={elRef} className="map-box dark-tiles" />;
 }
@@ -186,11 +314,19 @@ export default function App() {
   const [lat, setLat] = useState("22.88500");
   const [lng, setLng] = useState("88.01500");
   const [gpsMsg, setGpsMsg] = useState("");
+  const [capturedAt, setCapturedAt] = useState<string | null>(null);
   const [habitat, setHabitat] = useState("wetland");
   const [notes, setNotes] = useState("");
   const [captureMsg, setCaptureMsg] = useState("");
   const [captureErr, setCaptureErr] = useState("");
   const [saving, setSaving] = useState(false);
+
+  // Offline species catalog + guide + lightbox
+  const [speciesCatalog, setSpeciesCatalog] = useState<CachedSpecies[]>([]);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideSearch, setGuideSearch] = useState("");
+  const [lightbox, setLightbox] = useState<{ src: string; title?: string; subtitle?: string } | null>(null);
+  const [reidentifying, setReidentifying] = useState<Record<string, boolean>>({});
 
   // Data tabs
   const [myList, setMyList] = useState<Record<string, unknown>[]>([]);
@@ -200,7 +336,7 @@ export default function App() {
   const [mapTaxon, setMapTaxon] = useState("all");
   const [focusPinId, setFocusPinId] = useState<string | null>(null);
   const [reviewQueue, setReviewQueue] = useState<Record<string, unknown>[]>([]);
-  const [overrideDraft, setOverrideDraft] = useState<Record<string, { common: string; sci: string; taxon: string }>>({});
+  const [overrideDraft, setOverrideDraft] = useState<Record<string, { common: string; sci: string; bn?: string; taxon: string }>>({});
   const [pbr, setPbr] = useState<Awaited<ReturnType<typeof api.pbrSummary>> | null>(null);
   const [users, setUsers] = useState<Record<string, unknown>[]>([]);
   const [reviewCount, setReviewCount] = useState(0);
@@ -225,17 +361,27 @@ export default function App() {
     setPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return URL.createObjectURL(f); });
     setPhotoFile(f);
     setPhotoMeta(`${(f.size / (1024 * 1024)).toFixed(2)} MB raw`);
-    if (!gpsMsg && navigator.geolocation) {
-      setGpsMsg("Acquiring GPS...");
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setLat(pos.coords.latitude.toFixed(5));
-          setLng(pos.coords.longitude.toFixed(5));
-          setGpsMsg(`±${Math.round(pos.coords.accuracy)}m`);
-        },
-        () => setGpsMsg("Manual coords")
-      );
-    }
+    setCapturedAt(null);
+
+    // Read EXIF GPS & capture timestamp on-device BEFORE compression strips metadata.
+    void extractExif(f).then((exif) => {
+      if (exif.observedAt) setCapturedAt(exif.observedAt);
+      if (exif.lat !== null && exif.lng !== null) {
+        setLat(exif.lat.toFixed(5));
+        setLng(exif.lng.toFixed(5));
+        setGpsMsg(exif.observedAt ? "EXIF GPS + date" : "EXIF GPS");
+      } else if (!gpsMsg && navigator.geolocation) {
+        setGpsMsg("Acquiring GPS...");
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            setLat(pos.coords.latitude.toFixed(5));
+            setLng(pos.coords.longitude.toFixed(5));
+            setGpsMsg(`±${Math.round(pos.coords.accuracy)}m`);
+          },
+          () => setGpsMsg("Manual coords")
+        );
+      }
+    });
   }, [gpsMsg]);
 
   useEffect(() => {
@@ -253,6 +399,9 @@ export default function App() {
     if (u.role === "reviewer" || u.role === "coordinator") {
       api.reviewQueue().then((r) => { setReviewQueue(r.queue); setReviewCount(r.queue.length); }).catch(() => {});
     }
+    api.listSpecies()
+      .then((r) => { setSpeciesCatalog(r.species); void saveCachedSpecies(r.species); })
+      .catch(() => {});
   }, []);
 
   const syncAll = useCallback(async () => {
@@ -305,6 +454,7 @@ export default function App() {
       })
       .finally(() => setLoadingAuth(false));
     void refreshQueue();
+    void listCachedSpecies().then((s) => { if (s.length) setSpeciesCatalog(s); }).catch(() => {});
   }, [refreshQueue, refreshMyData]);
 
   // Retry pending offline queue periodically whenever online (handles flaky/flapping trek signal).
@@ -457,7 +607,7 @@ export default function App() {
         lng: Number(lng),
         habitat,
         notes: notes.trim(),
-        observedAt: new Date().toISOString(),
+        observedAt: capturedAt || new Date().toISOString(),
         attempts: 0,
         lastError: null,
         createdAt: new Date().toISOString(),
@@ -467,6 +617,7 @@ export default function App() {
       setPhotoFile(null);
       setPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; });
       setPhotoMeta("");
+      setCapturedAt(null);
       setNotes("");
       if (navigator.onLine) {
         setCaptureMsg(`Compressed to ${Math.round(blob.size / 1024)} KB — uploading to R2...`);
@@ -489,6 +640,7 @@ export default function App() {
       if (!draft?.common || !draft?.sci) return;
       body.commonName = draft.common;
       body.scientificName = draft.sci;
+      if (draft.bn) body.localNameBn = draft.bn;
       body.taxonGroup = draft.taxon || "other";
     }
     await api.submitReview(id, body);
@@ -496,6 +648,26 @@ export default function App() {
     setReviewQueue(r.queue);
     setReviewCount(r.queue.length);
   };
+
+  const handleReidentify = async (id: string) => {
+    setReidentifying((p) => ({ ...p, [id]: true }));
+    try {
+      await api.reidentify(id);
+      const r = await api.reviewQueue();
+      setReviewQueue(r.queue);
+      setReviewCount(r.queue.length);
+    } finally {
+      setReidentifying((p) => ({ ...p, [id]: false }));
+    }
+  };
+
+  const filteredGuide = useMemo(() => {
+    const q = guideSearch.trim().toLowerCase();
+    if (!q) return speciesCatalog;
+    return speciesCatalog.filter((s) =>
+      `${s.common_name} ${s.scientific_name} ${s.local_name_bn} ${s.taxon_group}`.toLowerCase().includes(q)
+    );
+  }, [speciesCatalog, guideSearch]);
 
   if (loadingAuth) {
     return (
@@ -628,8 +800,11 @@ export default function App() {
               <div>
                 <span className="eyebrow">Field Entry</span>
                 <h2>Capture Sighting</h2>
-                <p>Compress on-device, upload to R2, and queue for AI species triage.</p>
+                <p>Compress on-device, auto-read EXIF GPS, and queue for AI species triage.</p>
               </div>
+              <button type="button" className="btn btn-sm" onClick={() => setGuideOpen(true)}>
+                Guide ({speciesCatalog.length})
+              </button>
             </div>
 
             <form className="capture-grid" onSubmit={handleSaveSighting}>
@@ -893,14 +1068,33 @@ export default function App() {
               reviewQueue.map((item) => {
                 const id = String(item.id);
                 const st = statusMeta(String(item.status));
-                const draft = overrideDraft[id] || { common: "", sci: "", taxon: String(item.ai_taxon || "bird") };
+                const draft = overrideDraft[id] || { common: "", sci: "", bn: "", taxon: String(item.ai_taxon || "bird") };
                 const traits = Array.isArray(item.ai_traits) ? (item.ai_traits as string[]) : [];
+                const dupes = Array.isArray(item.duplicates) ? (item.duplicates as { sightingId: string; status: string; commonName: string; distance: number }[]) : [];
                 const pct = item.ai_confidence ? Math.round(Number(item.ai_confidence) * 100) : null;
+                const acQuery = (draft.common || draft.sci).trim().toLowerCase();
+                const acMatches = acQuery.length >= 2
+                  ? speciesCatalog
+                      .filter((sp) => `${sp.common_name} ${sp.scientific_name} ${sp.local_name_bn}`.toLowerCase().includes(acQuery))
+                      .slice(0, 5)
+                  : [];
                 return (
                   <article key={id} className="review-card">
                     <div>
                       {item.photoUrl ? (
-                        <img className="review-photo" src={String(item.photoUrl)} alt="" />
+                        <div
+                          className="photo-zoom-wrap"
+                          onClick={() =>
+                            setLightbox({
+                              src: String(item.photoUrl),
+                              title: String(item.ai_common || "Sighting Photo"),
+                              subtitle: String(item.ai_scientific || ""),
+                            })
+                          }
+                        >
+                          <img className="review-photo" src={String(item.photoUrl)} alt="" />
+                          <span className="photo-zoom-hint">Tap to zoom</span>
+                        </div>
                       ) : (
                         <div className="review-photo" />
                       )}
@@ -921,6 +1115,14 @@ export default function App() {
                         </div>
                         <span className={st.cls}>{st.label}</span>
                       </div>
+
+                      {dupes.length > 0 && (
+                        <div className="row" style={{ gap: 6 }}>
+                          <span className="badge b-warn">
+                            Possible duplicate of {dupes[0].commonName} (dHash Δ{dupes[0].distance})
+                          </span>
+                        </div>
+                      )}
 
                       {pct !== null && (
                         <div>
@@ -955,6 +1157,26 @@ export default function App() {
                         <input placeholder="Override common name" value={draft.common} onChange={(e) => setOverrideDraft((p) => ({ ...p, [id]: { ...draft, common: e.target.value } }))} />
                         <input placeholder="Override scientific name" value={draft.sci} onChange={(e) => setOverrideDraft((p) => ({ ...p, [id]: { ...draft, sci: e.target.value } }))} />
                       </div>
+                      {acMatches.length > 0 && (
+                        <div className="ac-list">
+                          {acMatches.map((sp) => (
+                            <button
+                              key={sp.id}
+                              type="button"
+                              className="ac-item"
+                              onClick={() =>
+                                setOverrideDraft((p) => ({
+                                  ...p,
+                                  [id]: { common: sp.common_name, sci: sp.scientific_name, bn: sp.local_name_bn, taxon: sp.taxon_group },
+                                }))
+                              }
+                            >
+                              <span><strong>{sp.common_name}</strong>{sp.local_name_bn ? ` · ${sp.local_name_bn}` : ""}</span>
+                              <span className="faint">{sp.scientific_name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <div className="review-actions">
                         {Boolean(item.ai_common) && (
                           <button className="btn btn-primary" onClick={() => void handleReview(id, "confirm")}>
@@ -962,6 +1184,14 @@ export default function App() {
                           </button>
                         )}
                         <button className="btn" onClick={() => void handleReview(id, "override")}>Save Override</button>
+                        <button
+                          className="btn btn-ghost"
+                          disabled={Boolean(reidentifying[id])}
+                          onClick={() => void handleReidentify(id)}
+                          title="Re-run AI vision bypassing gateway cache"
+                        >
+                          <Icon name="spark" size={14} /> {reidentifying[id] ? "Queuing..." : "Re-run AI"}
+                        </button>
                         <button className="btn btn-warn" onClick={() => void handleReview(id, "needs_photo")}>Needs Photo</button>
                         <button className="btn btn-bad" onClick={() => void handleReview(id, "reject")}>Reject</button>
                       </div>
@@ -1020,6 +1250,96 @@ export default function App() {
                     ))}
                   </div>
                 </div>
+
+                {/* AI Accuracy & Eval Dashboard */}
+                {pbr.eval && (
+                  <div className="card">
+                    <div className="row" style={{ justifyContent: "space-between", marginBottom: 14 }}>
+                      <div>
+                        <span className="eyebrow" style={{ marginBottom: 2 }}>Model Evaluation Loop</span>
+                        <h2 style={{ margin: 0, fontSize: "1.08rem" }}>AI Accuracy &amp; Telemetry</h2>
+                      </div>
+                      <span className="badge b-info mono">
+                        Top-1: {pbr.eval.top1AccuracyPct !== null ? `${pbr.eval.top1AccuracyPct}%` : "n/a"}
+                      </span>
+                    </div>
+
+                    <div className="grid-kpi" style={{ marginBottom: 14 }}>
+                      <div className="kpi">
+                        <div className="lbl">Top-1 Accuracy</div>
+                        <div className="val" style={{ color: "var(--accent)" }}>
+                          {pbr.eval.top1AccuracyPct !== null ? `${pbr.eval.top1AccuracyPct}%` : "—"}
+                        </div>
+                        <div className="sub">{pbr.eval.reviewed} reviewed preds</div>
+                      </div>
+                      <div className="kpi">
+                        <div className="lbl">Confirmed AI</div>
+                        <div className="val">{pbr.eval.confirmed}</div>
+                      </div>
+                      <div className="kpi">
+                        <div className="lbl">Human Overrides</div>
+                        <div className="val" style={{ color: pbr.eval.overridden > 0 ? "var(--warn)" : "var(--text)" }}>{pbr.eval.overridden}</div>
+                      </div>
+                      <div className="kpi">
+                        <div className="lbl">Avg Latency</div>
+                        <div className="val mono">{pbr.ai.avg_latency_ms}ms</div>
+                        <div className="sub mono">${Number(pbr.ai.total_cost_usd).toFixed(5)} total</div>
+                      </div>
+                    </div>
+
+                    <div className="grid-2-stack">
+                      <div>
+                        <strong style={{ display: "block", marginBottom: 8, fontSize: "0.86rem" }}>Per-Taxon Performance</strong>
+                        <div className="table-scroll">
+                          <table className="eval-table">
+                            <thead>
+                              <tr><th>Taxon</th><th>Calls</th><th>Acc</th><th>Avg</th><th>Cost</th></tr>
+                            </thead>
+                            <tbody>
+                              {!pbr.eval.byTaxon.length && (
+                                <tr><td colSpan={5} className="muted">No AI predictions logged yet.</td></tr>
+                              )}
+                              {pbr.eval.byTaxon.map((row) => {
+                                const rev = row.confirmed + row.overridden;
+                                const acc = rev > 0 ? `${Math.round((row.confirmed / rev) * 100)}%` : "—";
+                                return (
+                                  <tr key={row.taxon_group}>
+                                    <td style={{ textTransform: "capitalize" }}>{row.taxon_group}</td>
+                                    <td className="mono">{row.calls}</td>
+                                    <td className="mono">{acc}</td>
+                                    <td className="mono">{row.avg_latency_ms}ms</td>
+                                    <td className="mono">${Number(row.total_cost_usd).toFixed(4)}</td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                      <div>
+                        <strong style={{ display: "block", marginBottom: 8, fontSize: "0.86rem" }}>Confusion Pairs (Overrides)</strong>
+                        {!pbr.eval.confusionPairs.length ? (
+                          <div className="muted">Zero AI overrides recorded yet — every reviewed prediction matched human verification.</div>
+                        ) : (
+                          <div className="table-scroll">
+                            <table className="eval-table">
+                              <thead><tr><th>AI Suggested</th><th>Verified As</th><th>#</th></tr></thead>
+                              <tbody>
+                                {pbr.eval.confusionPairs.map((cp) => (
+                                  <tr key={`${cp.ai_common}__${cp.verified_common}`}>
+                                    <td>{cp.ai_common}</td>
+                                    <td style={{ color: "var(--accent-bright)" }}>{cp.verified_common}</td>
+                                    <td className="mono">{cp.count}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </>
@@ -1084,7 +1404,15 @@ export default function App() {
                   <Icon name="close" size={16} />
                 </button>
               </div>
-              {Boolean(s.thumbUrl) && <img className="sheet-photo" src={String(s.thumbUrl)} alt={title} />}
+              {Boolean(s.thumbUrl) && (
+                <div
+                  className="photo-zoom-wrap"
+                  onClick={() => setLightbox({ src: String(s.thumbUrl), title, subtitle: sci })}
+                >
+                  <img className="sheet-photo" src={String(s.thumbUrl)} alt={title} />
+                  <span className="photo-zoom-hint">Tap to zoom</span>
+                </div>
+              )}
               <h3 style={{ margin: "0 0 2px", fontSize: "1.28rem", letterSpacing: "-0.02em" }}>{title}</h3>
               <div className="muted" style={{ fontStyle: "italic", marginBottom: 10 }}>
                 {sci}{s.confirmed_bn ? ` · ${String(s.confirmed_bn)}` : ""}
@@ -1125,6 +1453,56 @@ export default function App() {
           </div>
         );
       })()}
+
+      {guideOpen && (
+        <div className="sheet-backdrop" onClick={() => setGuideOpen(false)}>
+          <div className="sheet-panel" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-grab" />
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.1rem" }}>Offline Species Guide</h3>
+                <div className="faint">{speciesCatalog.length} cached Tarakeshwar / Bengal entries</div>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setGuideOpen(false)} aria-label="Close">
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+            <input
+              type="search"
+              placeholder="Search English, Bengali, or scientific name..."
+              value={guideSearch}
+              onChange={(e) => setGuideSearch(e.target.value)}
+              style={{ marginBottom: 10 }}
+            />
+            <div style={{ maxHeight: "52dvh", overflowY: "auto" }}>
+              {!filteredGuide.length && <div className="muted">No matching species in offline cache.</div>}
+              {filteredGuide.map((sp) => (
+                <div key={sp.id} className="list-row" style={{ padding: "9px 0" }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600 }}>
+                      {sp.common_name}{sp.local_name_bn ? ` · ${sp.local_name_bn}` : ""}
+                    </div>
+                    <div className="faint" style={{ fontStyle: "italic" }}>{sp.scientific_name}</div>
+                  </div>
+                  <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                    <span className="badge" style={{ textTransform: "capitalize" }}>{sp.taxon_group}</span>
+                    <span className={`badge ${sp.conservation_status === "LC" ? "b-ok" : "b-warn"}`}>{sp.conservation_status}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {lightbox && (
+        <Lightbox
+          src={lightbox.src}
+          title={lightbox.title}
+          subtitle={lightbox.subtitle}
+          onClose={() => setLightbox(null)}
+        />
+      )}
 
       {liveToast && (
         <div className="live-toast" role="status" aria-live="polite">

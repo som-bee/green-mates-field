@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import sharp from "sharp";
 import type { ApiConfig } from "./config.js";
+import { computeDHash } from "./dhash.js";
 import { emitFieldEvent } from "./events.js";
 import { isSensitiveStatus } from "./geo.js";
 import { claimNextJob, completeJob, enqueueJob, failJob, type JobRow } from "./queue.js";
@@ -36,6 +37,8 @@ async function handleProcessMedia(pool: Pool, storage: MediaStorage, cfg: ApiCon
     .webp({ quality: 76 })
     .toBuffer();
 
+  const dhash = await computeDHash(rawBuf).catch(() => null);
+
   const prefix = `public/${asset.sighting_id}/${asset.id}`;
   const storageKey = `${prefix}.webp`;
   const thumbKey = `${prefix}_thumb.webp`;
@@ -51,9 +54,9 @@ async function handleProcessMedia(pool: Pool, storage: MediaStorage, cfg: ApiCon
     `UPDATE media_assets
      SET storage_key = $2, thumb_key = $3, ai_key = $4,
          mime_type = 'image/webp', width = $5, height = $6,
-         size_bytes = $7, processed = TRUE
+         size_bytes = $7, processed = TRUE, dhash = $8
      WHERE id = $1`,
-    [asset.id, storageKey, thumbKey, aiKey, displayBuf.info.width, displayBuf.info.height, displayBuf.info.size]
+    [asset.id, storageKey, thumbKey, aiKey, displayBuf.info.width, displayBuf.info.height, displayBuf.info.size, dhash]
   );
 
   // Remove raw unstripped upload once sanitized variants are persisted.
@@ -123,11 +126,13 @@ async function handleAiIdentify(pool: Pool, storage: MediaStorage, cfg: ApiConfi
   }
 
   const aiBuf = await storage.getObjectBuffer(row.ai_key);
+  const bypassCache = Boolean(job.payload?.bypassCache);
   const res = await identifySpeciesViaGateway(
     aiBuf,
     "image/webp",
     { habitat: row.habitat, notes: row.notes, lat: Number(row.lat), lng: Number(row.lng) },
-    cfg
+    cfg,
+    { bypassCache }
   );
   const p = res.prediction;
 

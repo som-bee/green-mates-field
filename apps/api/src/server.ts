@@ -18,6 +18,7 @@ import {
   verifySession,
 } from "./auth.js";
 import type { ApiConfig } from "./config.js";
+import { hammingDistanceHex } from "./dhash.js";
 import { emitFieldEvent, FieldEventHub } from "./events.js";
 import { csvEscape, fuzzLatLng, isSensitiveStatus } from "./geo.js";
 import { enqueueJob } from "./queue.js";
@@ -493,26 +494,102 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
     const { rows } = await pool.query(
       `SELECT s.id, s.status, s.habitat, s.notes, s.lat, s.lng, s.is_sensitive, s.observed_at,
               u.display_name AS observer_name,
-              m.storage_key, m.thumb_key,
+              m.storage_key, m.thumb_key, m.dhash,
               ap.common_name AS ai_common, ap.scientific_name AS ai_scientific, ap.local_name_bn AS ai_bn,
               ap.taxon_group AS ai_taxon, ap.conservation_status AS ai_status, ap.confidence AS ai_confidence,
               ap.alternatives AS ai_alternatives, ap.key_traits AS ai_traits, ap.gateway_audit_hash
        FROM sightings s
        JOIN users u ON u.id = s.user_id
-       LEFT JOIN LATERAL (SELECT storage_key, thumb_key FROM media_assets WHERE sighting_id = s.id ORDER BY created_at DESC LIMIT 1) m ON TRUE
+       LEFT JOIN LATERAL (SELECT storage_key, thumb_key, dhash FROM media_assets WHERE sighting_id = s.id ORDER BY created_at DESC LIMIT 1) m ON TRUE
        LEFT JOIN LATERAL (SELECT * FROM ai_predictions WHERE sighting_id = s.id ORDER BY created_at DESC LIMIT 1) ap ON TRUE
        WHERE s.status IN ('NEEDS_REVIEW', 'AI_SUGGESTED')
        ORDER BY CASE WHEN s.status = 'NEEDS_REVIEW' THEN 0 ELSE 1 END, s.observed_at ASC
        LIMIT 100`
     );
+
+    // Fetch existing dHashes across all sightings to flag near-duplicate re-uploads (Hamming <= 8 of 64 bits).
+    const hashRes = await pool.query<{
+      sighting_id: string;
+      dhash: string;
+      status: string;
+      created_at: string;
+      common_name: string | null;
+    }>(
+      `SELECT s.id AS sighting_id, m.dhash, s.status, s.created_at,
+              COALESCE(sc.common_name, ap.common_name) AS common_name
+       FROM sightings s
+       JOIN LATERAL (SELECT dhash FROM media_assets WHERE sighting_id = s.id AND dhash IS NOT NULL ORDER BY created_at DESC LIMIT 1) m ON TRUE
+       LEFT JOIN species_catalog sc ON sc.id = s.confirmed_species_id
+       LEFT JOIN LATERAL (SELECT common_name FROM ai_predictions WHERE sighting_id = s.id ORDER BY created_at DESC LIMIT 1) ap ON TRUE
+       WHERE s.status <> 'REJECTED'
+       ORDER BY s.created_at DESC
+       LIMIT 1000`
+    );
+
     const items = await Promise.all(
-      rows.map(async (r) => ({
-        ...r,
-        photoUrl: r.storage_key ? await storage.createReadUrl(String(r.storage_key)) : null,
-        thumbUrl: r.thumb_key ? await storage.createReadUrl(String(r.thumb_key)) : null,
-      }))
+      rows.map(async (r) => {
+        const myHash = r.dhash ? String(r.dhash) : null;
+        const duplicates = myHash
+          ? hashRes.rows
+              .filter((other) => other.sighting_id !== r.id)
+              .map((other) => ({
+                sightingId: other.sighting_id,
+                status: other.status,
+                createdAt: other.created_at,
+                commonName: other.common_name || "Unknown",
+                distance: hammingDistanceHex(myHash, other.dhash),
+              }))
+              .filter((d) => d.distance <= 8)
+              .sort((a, b) => a.distance - b.distance)
+              .slice(0, 3)
+          : [];
+
+        return {
+          ...r,
+          duplicates,
+          photoUrl: r.storage_key ? await storage.createReadUrl(String(r.storage_key)) : null,
+          thumbUrl: r.thumb_key ? await storage.createReadUrl(String(r.thumb_key)) : null,
+        };
+      })
     );
     return { queue: items };
+  });
+
+  // --- Reviewer-triggered AI re-identification (bypasses gateway cache) ---
+  app.post("/api/sightings/:id/reidentify", async (req, reply) => {
+    if (!requireAuth(req, reply, ["reviewer", "coordinator"])) return;
+    const { id } = req.params as { id: string };
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const sRes = await client.query<{ id: string; user_id: string }>(
+        `SELECT s.id, s.user_id
+         FROM sightings s
+         JOIN media_assets m ON m.sighting_id = s.id AND m.processed = TRUE AND m.ai_key IS NOT NULL
+         WHERE s.id = $1
+         LIMIT 1`,
+        [id]
+      );
+      if (!sRes.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "Processed sighting photo not found" });
+      }
+      await client.query(`UPDATE sightings SET status = 'AI_PROCESSING', updated_at = NOW() WHERE id = $1`, [id]);
+      await enqueueJob(client, id, "ai_identify", cfg.workerMaxAttempts, { bypassCache: true });
+      await emitFieldEvent(client, {
+        type: "sighting_updated",
+        sightingId: id,
+        ownerId: sRes.rows[0].user_id,
+        status: "AI_PROCESSING",
+      });
+      await client.query("COMMIT");
+      return reply.code(202).send({ ok: true, status: "AI_PROCESSING" });
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   });
 
   app.post("/api/sightings/:id/review", async (req, reply) => {
@@ -605,9 +682,9 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
     }
   });
 
-  // --- PBR Summary & Export ---
+  // --- PBR Summary, AI Eval & Export ---
   app.get("/api/pbr/summary", async () => {
-    const [totals, byTaxon, byHabitat, aiStats] = await Promise.all([
+    const [totals, byTaxon, byHabitat, aiStats, evalTotals, confusionPairs, evalByTaxon] = await Promise.all([
       pool.query(`
         SELECT
           COUNT(*) FILTER (WHERE status = 'VERIFIED')::int AS verified,
@@ -632,12 +709,64 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
                COALESCE(AVG(latency_ms), 0)::int AS avg_latency_ms
         FROM ai_predictions
       `),
+      pool.query(`
+        SELECT
+          COUNT(*) FILTER (WHERE r.action IN ('confirm','override'))::int AS reviewed,
+          COUNT(*) FILTER (WHERE r.action = 'confirm')::int AS confirmed,
+          COUNT(*) FILTER (WHERE r.action = 'override')::int AS overridden
+        FROM reviews r
+        JOIN LATERAL (
+          SELECT id FROM ai_predictions ap
+          WHERE ap.sighting_id = r.sighting_id AND ap.created_at <= r.created_at
+          ORDER BY ap.created_at DESC LIMIT 1
+        ) pred ON TRUE
+      `),
+      pool.query(`
+        SELECT pred.common_name AS ai_common, sc.common_name AS verified_common, COUNT(*)::int AS count
+        FROM reviews r
+        JOIN species_catalog sc ON sc.id = r.species_id
+        JOIN LATERAL (
+          SELECT common_name FROM ai_predictions ap
+          WHERE ap.sighting_id = r.sighting_id AND ap.created_at <= r.created_at
+          ORDER BY ap.created_at DESC LIMIT 1
+        ) pred ON TRUE
+        WHERE r.action = 'override' AND LOWER(pred.common_name) <> LOWER(sc.common_name)
+        GROUP BY pred.common_name, sc.common_name
+        ORDER BY count DESC
+        LIMIT 8
+      `),
+      pool.query(`
+        SELECT ap.taxon_group,
+               COUNT(*)::int AS calls,
+               COALESCE(AVG(ap.latency_ms), 0)::int AS avg_latency_ms,
+               COALESCE(SUM(ap.cost_usd), 0)::float8 AS total_cost_usd,
+               COUNT(*) FILTER (WHERE rev.action = 'confirm')::int AS confirmed,
+               COUNT(*) FILTER (WHERE rev.action = 'override')::int AS overridden
+        FROM ai_predictions ap
+        LEFT JOIN LATERAL (
+          SELECT action FROM reviews r
+          WHERE r.sighting_id = ap.sighting_id AND r.action IN ('confirm','override')
+          ORDER BY r.created_at DESC LIMIT 1
+        ) rev ON TRUE
+        GROUP BY ap.taxon_group
+        ORDER BY calls DESC
+      `),
     ]);
+    const ev = evalTotals.rows[0] as { reviewed: number; confirmed: number; overridden: number };
+    const top1AccuracyPct = ev.reviewed > 0 ? Number(((ev.confirmed / ev.reviewed) * 100).toFixed(1)) : null;
     return {
       totals: totals.rows[0],
       byTaxon: byTaxon.rows,
       byHabitat: byHabitat.rows,
       ai: aiStats.rows[0],
+      eval: {
+        reviewed: ev.reviewed,
+        confirmed: ev.confirmed,
+        overridden: ev.overridden,
+        top1AccuracyPct,
+        confusionPairs: confusionPairs.rows,
+        byTaxon: evalByTaxon.rows,
+      },
     };
   });
 

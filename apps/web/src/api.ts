@@ -1,4 +1,4 @@
-import type { QueuedSighting } from "./db";
+import type { CachedSpecies, QueuedSighting } from "./db";
 
 export interface AuthUser {
   id: string;
@@ -38,14 +38,31 @@ export const api = {
   mySightings: () => reqJson<{ sightings: Record<string, unknown>[] }>("/api/sightings/mine"),
   mapPoints: (taxon = "all") => reqJson<{ points: MapPoint[] }>(`/api/map?taxon=${encodeURIComponent(taxon)}`),
   reviewQueue: () => reqJson<{ queue: Record<string, unknown>[] }>("/api/reviews/queue"),
+  reidentify: (id: string) => reqJson<{ ok: boolean; status: string }>(`/api/sightings/${id}/reidentify`, { method: "POST" }),
   submitReview: (id: string, body: Record<string, unknown>) =>
     reqJson<{ ok: boolean; status: string }>(`/api/sightings/${id}/review`, { method: "POST", body: JSON.stringify(body) }),
+  listSpecies: (q = "") => reqJson<{ species: CachedSpecies[] }>(`/api/species${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   pbrSummary: () =>
     reqJson<{
       totals: { verified: number; pending_review: number; unique_species: number; sensitive_count: number };
       byTaxon: { taxon_group: string; count: number }[];
       byHabitat: { habitat: string; count: number }[];
       ai: { calls: number; total_cost_usd: number; avg_latency_ms: number };
+      eval: {
+        reviewed: number;
+        confirmed: number;
+        overridden: number;
+        top1AccuracyPct: number | null;
+        confusionPairs: { ai_common: string; verified_common: string; count: number }[];
+        byTaxon: {
+          taxon_group: string;
+          calls: number;
+          avg_latency_ms: number;
+          total_cost_usd: number;
+          confirmed: number;
+          overridden: number;
+        }[];
+      };
     }>("/api/pbr/summary"),
   listUsers: () => reqJson<{ users: Record<string, unknown>[] }>("/api/admin/users"),
   updateUser: (id: string, body: { approved?: boolean; role?: string }) =>

@@ -8,19 +8,21 @@ export interface JobRow {
   kind: JobKind;
   attempts: number;
   max_attempts: number;
+  payload: Record<string, unknown>;
 }
 
 export async function enqueueJob(
   db: Pool | PoolClient,
   sightingId: string,
   kind: JobKind,
-  maxAttempts = 4
+  maxAttempts = 4,
+  payload: Record<string, unknown> = {}
 ): Promise<number> {
   const { rows } = await db.query<{ id: string }>(
-    `INSERT INTO jobs (sighting_id, kind, status, max_attempts)
-     VALUES ($1, $2, 'queued', $3)
+    `INSERT INTO jobs (sighting_id, kind, status, max_attempts, payload)
+     VALUES ($1, $2, 'queued', $3, $4::jsonb)
      RETURNING id`,
-    [sightingId, kind, maxAttempts]
+    [sightingId, kind, maxAttempts, JSON.stringify(payload)]
   );
   return Number(rows[0].id);
 }
@@ -34,7 +36,7 @@ export async function claimNextJob(pool: Pool, leaseSeconds = 90): Promise<JobRo
   try {
     await client.query("BEGIN");
     const { rows } = await client.query<JobRow>(
-      `SELECT id, sighting_id, kind, attempts, max_attempts
+      `SELECT id, sighting_id, kind, attempts, max_attempts, COALESCE(payload, '{}'::jsonb) AS payload
        FROM jobs
        WHERE (status = 'queued' AND run_after <= NOW())
           OR (status = 'running' AND locked_until IS NOT NULL AND locked_until < NOW())

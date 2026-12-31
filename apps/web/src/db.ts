@@ -12,16 +12,29 @@ export interface QueuedSighting {
   createdAt: string;
 }
 
+export interface CachedSpecies {
+  id: string;
+  scientific_name: string;
+  common_name: string;
+  local_name_bn: string;
+  taxon_group: string;
+  conservation_status: string;
+}
+
 const DB_NAME = "gm-field-offline";
-const STORE_NAME = "queue";
+const STORE_QUEUE = "queue";
+const STORE_SPECIES = "species";
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, 2);
     req.onupgradeneeded = () => {
       const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: "clientUuid" });
+      if (!db.objectStoreNames.contains(STORE_QUEUE)) {
+        db.createObjectStore(STORE_QUEUE, { keyPath: "clientUuid" });
+      }
+      if (!db.objectStoreNames.contains(STORE_SPECIES)) {
+        db.createObjectStore(STORE_SPECIES, { keyPath: "id" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -32,8 +45,8 @@ function openDb(): Promise<IDBDatabase> {
 export async function enqueueOffline(item: QueuedSighting): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).put(item);
+    const tx = db.transaction(STORE_QUEUE, "readwrite");
+    tx.objectStore(STORE_QUEUE).put(item);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -43,8 +56,8 @@ export async function enqueueOffline(item: QueuedSighting): Promise<void> {
 export async function listOfflineQueue(): Promise<QueuedSighting[]> {
   const db = await openDb();
   const rows = await new Promise<QueuedSighting[]>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readonly");
-    const req = tx.objectStore(STORE_NAME).getAll();
+    const tx = db.transaction(STORE_QUEUE, "readonly");
+    const req = tx.objectStore(STORE_QUEUE).getAll();
     req.onsuccess = () => resolve(req.result as QueuedSighting[]);
     req.onerror = () => reject(req.error);
   });
@@ -55,10 +68,35 @@ export async function listOfflineQueue(): Promise<QueuedSighting[]> {
 export async function removeOffline(clientUuid: string): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).delete(clientUuid);
+    const tx = db.transaction(STORE_QUEUE, "readwrite");
+    tx.objectStore(STORE_QUEUE).delete(clientUuid);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
   db.close();
+}
+
+export async function saveCachedSpecies(items: CachedSpecies[]): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_SPECIES, "readwrite");
+    const store = tx.objectStore(STORE_SPECIES);
+    store.clear();
+    for (const s of items) store.put(s);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+export async function listCachedSpecies(): Promise<CachedSpecies[]> {
+  const db = await openDb();
+  const rows = await new Promise<CachedSpecies[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_SPECIES, "readonly");
+    const req = tx.objectStore(STORE_SPECIES).getAll();
+    req.onsuccess = () => resolve(req.result as CachedSpecies[]);
+    req.onerror = () => reject(req.error);
+  });
+  db.close();
+  return rows.sort((a, b) => a.common_name.localeCompare(b.common_name));
 }

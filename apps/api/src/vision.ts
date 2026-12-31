@@ -40,7 +40,8 @@ export async function identifySpeciesViaGateway(
   imageBuffer: Buffer,
   mimeType: string,
   context: { habitat: string; notes: string; lat: number; lng: number },
-  cfg: ApiConfig
+  cfg: ApiConfig,
+  opts: { bypassCache?: boolean } = {}
 ): Promise<VisionCallResult> {
   if (!cfg.aiGatewayAgentToken) {
     throw new Error("AI_GATEWAY_AGENT_TOKEN is not configured");
@@ -57,12 +58,15 @@ export async function identifySpeciesViaGateway(
 
   const userText = `Habitat: ${context.habitat}. Rough region: West Bengal, India (~${context.lat.toFixed(2)}, ${context.lng.toFixed(2)}). Observer notes: ${context.notes || "none"}.`;
 
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${cfg.aiGatewayAgentToken}`,
+  };
+  if (opts.bypassCache) headers["x-cache"] = "bypass";
+
   const res = await fetch(`${cfg.aiGatewayUrl}/v1/chat/completions`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${cfg.aiGatewayAgentToken}`,
-    },
+    headers,
     body: JSON.stringify({
       model: cfg.aiVisionModel,
       temperature: 0,

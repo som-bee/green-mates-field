@@ -88,9 +88,12 @@ export async function runMigrations(pool: Pool): Promise<void> {
       height INTEGER,
       size_bytes INTEGER,
       processed BOOLEAN NOT NULL DEFAULT FALSE,
+      dhash TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_media_sighting ON media_assets(sighting_id);
+    ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS dhash TEXT;
+    CREATE INDEX IF NOT EXISTS idx_media_dhash ON media_assets(dhash) WHERE dhash IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS ai_predictions (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -132,10 +135,12 @@ export async function runMigrations(pool: Pool): Promise<void> {
       run_after TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       locked_until TIMESTAMPTZ,
       last_error TEXT,
+      payload JSONB NOT NULL DEFAULT '{}'::jsonb,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS idx_jobs_ready ON jobs(status, run_after) WHERE status IN ('queued','running');
+    ALTER TABLE jobs ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAULT '{}'::jsonb;
   `);
 
   for (const s of SEED_SPECIES) {
