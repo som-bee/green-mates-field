@@ -80,6 +80,10 @@ function Icon({ name, size = 16 }: { name: string; size?: number }) {
       return <svg {...p}><polyline points="20 6 9 17 4 12"/></svg>;
     case "logout":
       return <svg {...p}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>;
+    case "image":
+      return <svg {...p}><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>;
+    case "close":
+      return <svg {...p}><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>;
     default:
       return null;
   }
@@ -188,9 +192,36 @@ export default function App() {
   const [pbr, setPbr] = useState<Awaited<ReturnType<typeof api.pbrSummary>> | null>(null);
   const [users, setUsers] = useState<Record<string, unknown>[]>([]);
   const [reviewCount, setReviewCount] = useState(0);
+  const [selectedSighting, setSelectedSighting] = useState<Record<string, unknown> | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const refreshQueue = useCallback(async () => setOfflineQueue(await listOfflineQueue()), []);
+
+  const pickPhoto = useCallback((f?: File) => {
+    if (!f) return;
+    setPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return URL.createObjectURL(f); });
+    setPhotoFile(f);
+    setPhotoMeta(`${(f.size / (1024 * 1024)).toFixed(2)} MB raw`);
+    if (!gpsMsg && navigator.geolocation) {
+      setGpsMsg("Acquiring GPS...");
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setLat(pos.coords.latitude.toFixed(5));
+          setLng(pos.coords.longitude.toFixed(5));
+          setGpsMsg(`±${Math.round(pos.coords.accuracy)}m`);
+        },
+        () => setGpsMsg("Manual coords")
+      );
+    }
+  }, [gpsMsg]);
+
+  useEffect(() => {
+    if (!selectedSighting) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setSelectedSighting(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedSighting]);
 
   const refreshMyData = useCallback(async (u: AuthUser | null) => {
     if (!u) return;
@@ -355,7 +386,7 @@ export default function App() {
       await enqueueOffline(item);
       await refreshQueue();
       setPhotoFile(null);
-      setPreviewUrl(null);
+      setPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; });
       setPhotoMeta("");
       setNotes("");
       if (navigator.onLine) {
@@ -416,7 +447,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="card" style={{ padding: 26 }}>
+          <div className="card auth-card" style={{ padding: 22 }}>
             <div className="brand" style={{ marginBottom: 18 }}>
               <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
               <div>
@@ -457,13 +488,13 @@ export default function App() {
 
   const canReview = user.role === "reviewer" || user.role === "coordinator";
   const isCoord = user.role === "coordinator";
-  const navItems: { id: Tab; label: string; icon: string; badge?: number }[] = [
-    { id: "capture", label: "Capture", icon: "camera" },
-    { id: "log", label: "My Log", icon: "log", badge: offlineQueue.length || undefined },
-    { id: "map", label: "Map", icon: "map" },
-    ...(canReview ? [{ id: "review" as Tab, label: "Review", icon: "review", badge: reviewCount || undefined }] : []),
-    { id: "pbr", label: "PBR", icon: "pbr" },
-    ...(isCoord ? [{ id: "users" as Tab, label: "Users", icon: "users" }] : []),
+  const navItems: { id: Tab; label: string; shortLabel: string; icon: string; badge?: number }[] = [
+    { id: "capture", label: "Capture", shortLabel: "Capture", icon: "camera" },
+    { id: "log", label: "My Log", shortLabel: "Log", icon: "log", badge: offlineQueue.length || undefined },
+    { id: "map", label: "Map", shortLabel: "Map", icon: "map" },
+    ...(canReview ? [{ id: "review" as Tab, label: "Review", shortLabel: "Review", icon: "review", badge: reviewCount || undefined }] : []),
+    { id: "pbr", label: "PBR", shortLabel: "PBR", icon: "pbr" },
+    ...(isCoord ? [{ id: "users" as Tab, label: "Users", shortLabel: "Users", icon: "users" }] : []),
   ];
 
   const maxTaxonCount = Math.max(1, ...(pbr?.byTaxon.map((t) => t.count) || [1]));
@@ -476,7 +507,7 @@ export default function App() {
         <header className="topbar">
           <div className="brand">
             <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
-            <div>
+            <div className="brand-text">
               <h1>Green Mates Field</h1>
               <div className="sub">{user.displayName} · <span style={{ textTransform: "capitalize" }}>{user.role}</span></div>
             </div>
@@ -493,17 +524,17 @@ export default function App() {
           </nav>
 
           <div className="header-right">
-            <span className="badge b-glass">
-              <span className={`status-dot ${online ? "" : "off"}`} />
-              {online ? "Online" : "Offline"}
+            <span className={`net-pill ${online ? "" : "off"}`} title={online ? "Online" : "Offline mode"}>
+              <span className={`status-dot ${online ? "" : "off"}`} style={{ marginRight: 0 }} />
+              <span className="net-label">{online ? "Online" : "Offline"}</span>
             </span>
             {offlineQueue.length > 0 && (
               <button className="btn btn-warn btn-sm" onClick={() => void syncAll()} disabled={syncing || !online}>
                 {syncing ? "Syncing..." : `Sync ${offlineQueue.length}`}
               </button>
             )}
-            <button className="btn btn-ghost btn-sm" onClick={() => { writeCachedUser(null); writeCachedLog([]); api.logout().finally(() => setUser(null)); }} title="Sign Out">
-              <Icon name="logout" size={14} />
+            <button className="icon-btn" onClick={() => { writeCachedUser(null); writeCachedLog([]); api.logout().finally(() => setUser(null)); }} title="Sign Out" aria-label="Sign Out">
+              <Icon name="logout" size={15} />
             </button>
           </div>
         </header>
@@ -515,63 +546,84 @@ export default function App() {
               <div>
                 <span className="eyebrow">Field Entry</span>
                 <h2>Capture Sighting</h2>
-                <p>Photos compress on-device, upload straight to Cloudflare R2, and queue for AI species triage.</p>
+                <p>Compress on-device, upload to R2, and queue for AI species triage.</p>
               </div>
-              <button type="button" className="btn btn-sm" onClick={locate}>
-                <Icon name="pin" size={14} /> {gpsMsg || "Lock GPS"}
-              </button>
             </div>
 
             <form className="capture-grid" onSubmit={handleSaveSighting}>
               <div>
-                <div className="dropzone" onClick={() => fileInputRef.current?.click()}>
+                <div className="dropzone">
                   {previewUrl ? (
                     <>
                       <img src={previewUrl} alt="Sighting preview" />
                       <div className="dropzone-overlay">
-                        <span className="badge b-glass">{photoMeta}</span>
-                        <span className="badge b-glass">Tap to replace</span>
+                        <span className="badge b-glass mono">{photoMeta}</span>
+                        <div className="row" style={{ gap: 6 }}>
+                          <button type="button" className="btn btn-sm b-glass" onClick={() => cameraInputRef.current?.click()}>
+                            <Icon name="camera" size={14} /> Retake
+                          </button>
+                          <button type="button" className="btn btn-sm b-glass" onClick={() => galleryInputRef.current?.click()}>
+                            <Icon name="image" size={14} /> Gallery
+                          </button>
+                        </div>
                       </div>
                     </>
                   ) : (
                     <div className="dropzone-empty">
-                      <div className="dropzone-icon"><Icon name="camera" size={26} /></div>
-                      <div style={{ fontWeight: 600, fontSize: "1.02rem", marginBottom: 4 }}>Drop a photo or open camera</div>
-                      <div className="muted">Supports JPEG, PNG &amp; WebP · Auto-resized to ~1600px</div>
+                      <div className="dropzone-icon"><Icon name="camera" size={24} /></div>
+                      <div style={{ fontWeight: 600, fontSize: "1rem", marginBottom: 4 }}>Add a sighting photo</div>
+                      <div className="muted">Auto-resized &amp; EXIF stripped on upload</div>
+                      <div className="capture-actions">
+                        <button type="button" className="btn btn-primary" onClick={() => cameraInputRef.current?.click()}>
+                          <Icon name="camera" size={16} /> Camera
+                        </button>
+                        <button type="button" className="btn" onClick={() => galleryInputRef.current?.click()}>
+                          <Icon name="image" size={16} /> Gallery
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
                 <input
-                  ref={fileInputRef}
+                  ref={cameraInputRef}
                   type="file"
                   accept="image/*"
                   capture="environment"
                   style={{ display: "none" }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    setPhotoFile(f);
-                    setPreviewUrl(URL.createObjectURL(f));
-                    setPhotoMeta(`${(f.size / (1024 * 1024)).toFixed(2)} MB raw`);
-                    if (!gpsMsg) locate();
-                  }}
+                  onChange={(e) => { pickPhoto(e.target.files?.[0]); e.currentTarget.value = ""; }}
+                />
+                <input
+                  ref={galleryInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: "none" }}
+                  onChange={(e) => { pickPhoto(e.target.files?.[0]); e.currentTarget.value = ""; }}
                 />
               </div>
 
               <div className="card" style={{ marginBottom: 0 }}>
+                <div className="gps-bar">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="lbl" style={{ fontFamily: "var(--mono)", fontSize: "0.66rem", color: "var(--muted)", textTransform: "uppercase" }}>Coordinates</div>
+                    <div className="faint mono">{gpsMsg || "Tap to acquire GPS"}</div>
+                  </div>
+                  <button type="button" className="btn btn-sm" onClick={locate}>
+                    <Icon name="pin" size={14} /> {gpsMsg ? "Refresh" : "Lock GPS"}
+                  </button>
+                </div>
                 <div className="grid-2">
                   <div className="field">
                     <label>Latitude</label>
-                    <input className="mono" value={lat} onChange={(e) => setLat(e.target.value)} required />
+                    <input className="mono" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} required />
                   </div>
                   <div className="field">
                     <label>Longitude</label>
-                    <input className="mono" value={lng} onChange={(e) => setLng(e.target.value)} required />
+                    <input className="mono" inputMode="decimal" value={lng} onChange={(e) => setLng(e.target.value)} required />
                   </div>
                 </div>
                 <div className="field">
                   <label>Habitat Type</label>
-                  <div className="chips">
+                  <div className="chip-rail">
                     {HABITATS.map((h) => (
                       <button type="button" key={h} className={`chip ${habitat === h ? "active" : ""}`} onClick={() => setHabitat(h)}>
                         {HABITAT_EMOJI[h]} {h}
@@ -585,12 +637,12 @@ export default function App() {
                 </div>
                 <button type="submit" className="btn btn-primary btn-lg" style={{ width: "100%" }} disabled={saving}>
                   <Icon name="spark" size={16} />
-                  {saving ? "Compressing & Uploading..." : "Save Sighting"}
+                  {saving ? "Compressing & Saving..." : online ? "Save & Identify" : "Save Offline"}
                 </button>
                 {captureErr && <div className="err">{captureErr}</div>}
                 {captureMsg && <div className="ok-msg">{captureMsg}</div>}
                 <div className="faint" style={{ marginTop: 10 }}>
-                  Sensitive species coordinates are automatically snapped to a ~1.6 km grid on the public map.
+                  Sensitive species coordinates auto-snap to a ~1.6 km grid publicly.
                 </div>
               </div>
             </form>
@@ -604,9 +656,9 @@ export default function App() {
               <div>
                 <span className="eyebrow">Contributor Workspace</span>
                 <h2>My Sightings</h2>
-                <p>Track offline sync status, AI confidence scores, and verification outcomes.</p>
+                <p>Track offline sync, AI confidence, and verification outcomes.</p>
               </div>
-              <button className="btn btn-primary" onClick={() => setTab("capture")}>
+              <button className="btn btn-primary full-mobile" onClick={() => setTab("capture")}>
                 <Icon name="camera" size={15} /> New Sighting
               </button>
             </div>
@@ -643,14 +695,14 @@ export default function App() {
             )}
 
             <div className="toolbar">
-              <div className="chips">
+              <div className="chip-rail">
                 {LOG_FILTERS.map((f) => (
                   <button key={f} className={`chip ${logFilter === f ? "active" : ""}`} onClick={() => setLogFilter(f)}>
                     {f === "all" ? "All" : statusMeta(f).label}
                   </button>
                 ))}
               </div>
-              <input className="search-input" placeholder="Search species or habitat..." value={logSearch} onChange={(e) => setLogSearch(e.target.value)} />
+              <input className="search-input" type="search" placeholder="Search species or habitat..." value={logSearch} onChange={(e) => setLogSearch(e.target.value)} />
             </div>
 
             {!filteredLog.length ? (
@@ -668,9 +720,9 @@ export default function App() {
                   const title = String(s.confirmed_common || s.ai_common || "Pending identification");
                   const sci = String(s.confirmed_scientific || s.ai_scientific || "");
                   return (
-                    <article key={String(s.id)} className="s-card">
+                    <button type="button" key={String(s.id)} className="s-card" onClick={() => setSelectedSighting(s)}>
                       <div className="s-card-media">
-                        {s.thumbUrl ? <img src={String(s.thumbUrl)} alt={title} /> : null}
+                        {s.thumbUrl ? <img src={String(s.thumbUrl)} alt={title} loading="lazy" /> : null}
                         <div className="s-card-top">
                           <span className={st.cls}>{st.label}</span>
                           {pct !== null && <span className="badge b-glass mono">AI {pct}%</span>}
@@ -689,7 +741,7 @@ export default function App() {
                           <span className="mono">{new Date(String(s.observed_at)).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span>
                         </div>
                       </div>
-                    </article>
+                    </button>
                   );
                 })}
               </div>
@@ -708,7 +760,7 @@ export default function App() {
               </div>
               <span className="badge b-ok">{mapPoints.length} verified</span>
             </div>
-            <div className="chips" style={{ marginBottom: 12 }}>
+            <div className="chip-rail" style={{ marginBottom: 12 }}>
               {TAXONS.map((t) => (
                 <button key={t} className={`chip ${mapTaxon === t ? "active" : ""}`} onClick={() => setMapTaxon(t)}>{t}</button>
               ))}
@@ -806,19 +858,25 @@ export default function App() {
                         </div>
                       )}
 
-                      <div className="grid-2" style={{ marginTop: 4 }}>
+                      {Boolean(item.notes) && (
+                        <div className="muted" style={{ fontSize: "0.82rem", padding: "8px 10px", borderRadius: 10, background: "rgba(5,14,11,0.55)", border: "1px solid var(--border)" }}>
+                          &ldquo;{String(item.notes)}&rdquo;
+                        </div>
+                      )}
+
+                      <div className="grid-2-stack" style={{ marginTop: 4 }}>
                         <input placeholder="Override common name" value={draft.common} onChange={(e) => setOverrideDraft((p) => ({ ...p, [id]: { ...draft, common: e.target.value } }))} />
                         <input placeholder="Override scientific name" value={draft.sci} onChange={(e) => setOverrideDraft((p) => ({ ...p, [id]: { ...draft, sci: e.target.value } }))} />
                       </div>
-                      <div className="row">
+                      <div className="review-actions">
                         {Boolean(item.ai_common) && (
-                          <button className="btn btn-primary btn-sm" onClick={() => void handleReview(id, "confirm")}>
+                          <button className="btn btn-primary" onClick={() => void handleReview(id, "confirm")}>
                             <Icon name="check" size={14} /> Confirm AI
                           </button>
                         )}
-                        <button className="btn btn-sm" onClick={() => void handleReview(id, "override")}>Save Override</button>
-                        <button className="btn btn-warn btn-sm" onClick={() => void handleReview(id, "needs_photo")}>Needs Photo</button>
-                        <button className="btn btn-bad btn-sm" onClick={() => void handleReview(id, "reject")}>Reject</button>
+                        <button className="btn" onClick={() => void handleReview(id, "override")}>Save Override</button>
+                        <button className="btn btn-warn" onClick={() => void handleReview(id, "needs_photo")}>Needs Photo</button>
+                        <button className="btn btn-bad" onClick={() => void handleReview(id, "reject")}>Reject</button>
                       </div>
                     </div>
                   </article>
@@ -837,10 +895,10 @@ export default function App() {
                 <h2>Register Summary &amp; Exports</h2>
                 <p>Structured, verified biodiversity records ready for documentation and reporting.</p>
               </div>
-              <div className="row no-print">
+              <div className="export-bar no-print">
                 <a className="btn btn-primary btn-sm" href="/api/pbr/export?format=csv"><Icon name="download" size={14} /> CSV</a>
                 <a className="btn btn-sm" href="/api/pbr/export?format=json"><Icon name="download" size={14} /> JSON</a>
-                <button className="btn btn-sm" onClick={() => window.print()}>Print Report</button>
+                <button className="btn btn-sm" onClick={() => window.print()}>Print</button>
               </div>
             </div>
 
@@ -853,7 +911,7 @@ export default function App() {
                   <div className="kpi"><div className="lbl">AI Calls / Spend</div><div className="val">{pbr.ai.calls}</div><div className="sub mono">${Number(pbr.ai.total_cost_usd).toFixed(5)} · avg {pbr.ai.avg_latency_ms}ms</div></div>
                 </div>
 
-                <div className="grid-2">
+                <div className="grid-2-stack">
                   <div className="card">
                     <h2 style={{ margin: "0 0 14px", fontSize: "1rem" }}>Distribution by Taxon</h2>
                     {!pbr.byTaxon.length && <div className="muted">Verify sightings to populate taxon breakdown.</div>}
@@ -923,11 +981,70 @@ export default function App() {
         )}
       </div>
 
+      {selectedSighting && (() => {
+        const s = selectedSighting;
+        const st = statusMeta(String(s.status));
+        const pct = s.ai_confidence ? Math.round(Number(s.ai_confidence) * 100) : null;
+        const title = String(s.confirmed_common || s.ai_common || "Pending identification");
+        const sci = String(s.confirmed_scientific || s.ai_scientific || "");
+        return (
+          <div className="sheet-backdrop" onClick={() => setSelectedSighting(null)}>
+            <div className="sheet-panel" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-grab" />
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <span className={st.cls}>{st.label}</span>
+                <button type="button" className="icon-btn" onClick={() => setSelectedSighting(null)} aria-label="Close">
+                  <Icon name="close" size={16} />
+                </button>
+              </div>
+              {Boolean(s.thumbUrl) && <img className="sheet-photo" src={String(s.thumbUrl)} alt={title} />}
+              <h3 style={{ margin: "0 0 2px", fontSize: "1.28rem", letterSpacing: "-0.02em" }}>{title}</h3>
+              <div className="muted" style={{ fontStyle: "italic", marginBottom: 10 }}>
+                {sci}{s.confirmed_bn ? ` · ${String(s.confirmed_bn)}` : ""}
+              </div>
+              {pct !== null && (
+                <div style={{ marginBottom: 12 }}>
+                  <div className="row" style={{ justifyContent: "space-between", fontSize: "0.78rem" }}>
+                    <span className="muted">AI Confidence ({String(s.ai_taxon || "other")})</span>
+                    <span className="mono" style={{ color: pct >= 85 ? "var(--accent)" : "var(--warn)" }}>{pct}%</span>
+                  </div>
+                  <div className="conf-bar"><div className={confClass(pct)} style={{ width: `${pct}%` }} /></div>
+                </div>
+              )}
+              <div className="grid-2" style={{ gap: 8, marginBottom: 12 }}>
+                <div className="kpi" style={{ padding: "10px 12px" }}>
+                  <div className="lbl">Habitat</div>
+                  <div style={{ fontWeight: 600, textTransform: "capitalize", marginTop: 2 }}>
+                    {HABITAT_EMOJI[String(s.habitat)] || "📍"} {String(s.habitat)}
+                  </div>
+                </div>
+                <div className="kpi" style={{ padding: "10px 12px" }}>
+                  <div className="lbl">Observed</div>
+                  <div className="mono" style={{ fontSize: "0.82rem", marginTop: 4 }}>
+                    {new Date(String(s.observed_at)).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                  </div>
+                </div>
+              </div>
+              <div className="faint mono" style={{ marginBottom: s.notes ? 10 : 0 }}>
+                {Number(s.lat).toFixed(5)}, {Number(s.lng).toFixed(5)}
+                {s.is_sensitive ? " · fuzzed on public map" : ""}
+              </div>
+              {Boolean(s.notes) && (
+                <div className="muted" style={{ padding: "10px 12px", borderRadius: 12, background: "rgba(5,14,11,0.65)", border: "1px solid var(--border)" }}>
+                  {String(s.notes)}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       <nav className="mobile-nav" aria-label="Mobile Navigation">
         {navItems.map((n) => (
           <button key={n.id} className={tab === n.id ? "active" : ""} onClick={() => setTab(n.id)}>
-            <Icon name={n.icon} size={18} />
-            <span>{n.label}</span>
+            <Icon name={n.icon} size={19} />
+            <span className="m-lbl">{n.shortLabel}</span>
+            {n.badge ? <span className="m-badge">{n.badge}</span> : null}
           </button>
         ))}
       </nav>
