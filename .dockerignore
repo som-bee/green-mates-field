@@ -1,0 +1,7 @@
+node_modules
+dist
+pgdata
+media
+.env
+.git
+*.log

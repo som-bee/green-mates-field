@@ -1,0 +1,21 @@
+{
+  "name": "green-mates-field",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline-first Field Sighting & AI Biodiversity Register (PBR) PWA for Tarakeshwar Green Mates — Fastify, PostgreSQL+PostGIS, Cloudflare R2, and ai.sombee.dev vision triage.",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "build": "npm -w apps/api run build && npm -w apps/web run build",
+    "typecheck": "npm -w apps/api run typecheck && npm -w apps/web run typecheck",
+    "test": "npm -w apps/api test",
+    "dev:api": "npm -w apps/api run dev",
+    "dev:worker": "npm -w apps/api run dev:worker",
+    "dev:web": "npm -w apps/web run dev"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
