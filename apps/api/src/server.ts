@@ -389,7 +389,7 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
     const sess = requireAuth(req, reply);
     if (!sess) return;
     const { rows } = await pool.query(
-      `SELECT s.id, s.client_uuid, s.status, s.habitat, s.notes, s.lat, s.lng, s.observed_at, s.is_sensitive,
+      `SELECT s.id, s.client_uuid, s.status, s.habitat, s.notes, s.lat, s.lng, s.observed_at, s.created_at, s.is_sensitive,
               sc.common_name AS confirmed_common, sc.scientific_name AS confirmed_scientific, sc.local_name_bn AS confirmed_bn,
               m.thumb_key, m.storage_key,
               ap.common_name AS ai_common, ap.scientific_name AS ai_scientific, ap.confidence AS ai_confidence, ap.taxon_group AS ai_taxon
@@ -398,7 +398,7 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
        LEFT JOIN LATERAL (SELECT thumb_key, storage_key FROM media_assets WHERE sighting_id = s.id ORDER BY created_at DESC LIMIT 1) m ON TRUE
        LEFT JOIN LATERAL (SELECT common_name, scientific_name, confidence, taxon_group FROM ai_predictions WHERE sighting_id = s.id ORDER BY created_at DESC LIMIT 1) ap ON TRUE
        WHERE s.user_id = $1
-       ORDER BY s.observed_at DESC
+       ORDER BY s.created_at DESC
        LIMIT 100`,
       [sess.uid]
     );
@@ -446,7 +446,7 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
        LEFT JOIN LATERAL (SELECT * FROM ai_predictions WHERE sighting_id = s.id ORDER BY created_at DESC LIMIT 1) ap ON TRUE
        LEFT JOIN LATERAL (SELECT thumb_key FROM media_assets WHERE sighting_id = s.id ORDER BY created_at DESC LIMIT 1) m ON TRUE
        WHERE ${where}
-       ORDER BY s.observed_at DESC
+       ORDER BY s.created_at DESC
        LIMIT 300`,
       params
     );
