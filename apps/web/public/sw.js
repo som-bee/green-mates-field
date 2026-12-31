@@ -1,4 +1,4 @@
-const CACHE_NAME = "gm-field-shell-v4";
+const CACHE_NAME = "gm-field-shell-v5";
 const APP_SHELL = ["/", "/manifest.json", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
