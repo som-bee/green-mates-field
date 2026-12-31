@@ -3,7 +3,7 @@ import pg, { type Pool, type PoolClient } from "pg";
 export const GMF_EVENT_CHANNEL = "gmf_events";
 
 export interface FieldEvent {
-  type: "sighting_created" | "sighting_updated";
+  type: "sighting_created" | "sighting_updated" | "sighting_deleted";
   sightingId: string;
   ownerId: string;
   status: string;

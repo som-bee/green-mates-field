@@ -327,6 +327,8 @@ export default function App() {
   const [guideSearch, setGuideSearch] = useState("");
   const [lightbox, setLightbox] = useState<{ src: string; title?: string; subtitle?: string } | null>(null);
   const [reidentifying, setReidentifying] = useState<Record<string, boolean>>({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Data tabs
   const [myList, setMyList] = useState<Record<string, unknown>[]>([]);
@@ -488,16 +490,29 @@ export default function App() {
       toastTimer = setTimeout(() => setLiveToast(null), 3200);
     };
 
-    const scheduleRefresh = (ev: { status: string; mine?: boolean }) => {
+    const scheduleRefresh = (ev: { status: string; mine?: boolean; type?: string; sightingId?: string }) => {
+      if (ev.type === "sighting_deleted" && ev.sightingId) {
+        setSelectedSighting((cur) => (cur && String(cur.id) === ev.sightingId ? null : cur));
+        setMyList((prev) => {
+          const next = prev.filter((x) => String(x.id) !== ev.sightingId);
+          writeCachedLog(next);
+          return next;
+        });
+        setReviewQueue((prev) => {
+          const next = prev.filter((x) => String(x.id) !== ev.sightingId);
+          setReviewCount(next.length);
+          return next;
+        });
+      }
       if (refreshTimer) clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => {
-        if (ev.mine) {
+        if (ev.mine || ev.type === "sighting_deleted") {
           api.mySightings().then((r) => { setMyList(r.sightings); writeCachedLog(r.sightings); }).catch(() => {});
         }
         if (user.role === "reviewer" || user.role === "coordinator") {
           api.reviewQueue().then((r) => { setReviewQueue(r.queue); setReviewCount(r.queue.length); }).catch(() => {});
         }
-        if (tabRef.current === "map" && ev.status === "VERIFIED") {
+        if (tabRef.current === "map" && (ev.status === "VERIFIED" || ev.type === "sighting_deleted")) {
           api.mapPoints(mapTaxonRef.current).then((r) => setMapPoints(r.points)).catch(() => {});
         }
         if (tabRef.current === "pbr") {
@@ -509,9 +524,11 @@ export default function App() {
     es.addEventListener("ready", () => setLiveConnected(true));
     es.addEventListener("sighting", (raw) => {
       try {
-        const ev = JSON.parse((raw as MessageEvent).data) as { status: string; mine?: boolean; type?: string };
+        const ev = JSON.parse((raw as MessageEvent).data) as { status: string; mine?: boolean; type?: string; sightingId?: string };
         scheduleRefresh(ev);
-        if (ev.status !== "UPLOADED") {
+        if (ev.type === "sighting_deleted") {
+          if (ev.mine) showToast("Sighting deleted");
+        } else if (ev.status !== "UPLOADED") {
           const label = statusMeta(ev.status).label;
           showToast(ev.mine ? `Your sighting is now ${label}` : `Queue updated · ${label}`);
         }
@@ -658,6 +675,32 @@ export default function App() {
       setReviewCount(r.queue.length);
     } finally {
       setReidentifying((p) => ({ ...p, [id]: false }));
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setDeletingId(id);
+    try {
+      await api.deleteSighting(id);
+      setConfirmDeleteId(null);
+      setSelectedSighting((cur) => (cur && String(cur.id) === id ? null : cur));
+      setMyList((prev) => {
+        const next = prev.filter((x) => String(x.id) !== id);
+        writeCachedLog(next);
+        return next;
+      });
+      setReviewQueue((prev) => {
+        const next = prev.filter((x) => String(x.id) !== id);
+        setReviewCount(next.length);
+        return next;
+      });
+      if (tabRef.current === "map") api.mapPoints(mapTaxonRef.current).then((r) => setMapPoints(r.points)).catch(() => {});
+      if (tabRef.current === "pbr") api.pbrSummary().then(setPbr).catch(() => {});
+    } catch (err) {
+      setLiveToast(err instanceof Error ? err.message : "Delete failed");
+      setTimeout(() => setLiveToast(null), 3200);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -1194,6 +1237,20 @@ export default function App() {
                         </button>
                         <button className="btn btn-warn" onClick={() => void handleReview(id, "needs_photo")}>Needs Photo</button>
                         <button className="btn btn-bad" onClick={() => void handleReview(id, "reject")}>Reject</button>
+                        {isCoord && (
+                          confirmDeleteId === id ? (
+                            <>
+                              <button className="btn btn-bad" disabled={deletingId === id} onClick={() => void handleDelete(id)}>
+                                {deletingId === id ? "Deleting..." : "Confirm Delete"}
+                              </button>
+                              <button className="btn btn-ghost" onClick={() => setConfirmDeleteId(null)}>Cancel</button>
+                            </>
+                          ) : (
+                            <button className="btn btn-ghost" style={{ color: "var(--bad)" }} onClick={() => setConfirmDeleteId(id)}>
+                              Delete
+                            </button>
+                          )
+                        )}
                       </div>
                     </div>
                   </article>
@@ -1390,17 +1447,19 @@ export default function App() {
 
       {selectedSighting && (() => {
         const s = selectedSighting;
+        const sid = String(s.id);
+        const canDeleteThis = isCoord || String(s.status) !== "VERIFIED";
         const st = statusMeta(String(s.status));
         const pct = s.ai_confidence ? Math.round(Number(s.ai_confidence) * 100) : null;
         const title = String(s.confirmed_common || s.ai_common || "Pending identification");
         const sci = String(s.confirmed_scientific || s.ai_scientific || "");
         return (
-          <div className="sheet-backdrop" onClick={() => setSelectedSighting(null)}>
+          <div className="sheet-backdrop" onClick={() => { setSelectedSighting(null); setConfirmDeleteId(null); }}>
             <div className="sheet-panel" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
               <div className="sheet-grab" />
               <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
                 <span className={st.cls}>{st.label}</span>
-                <button type="button" className="icon-btn" onClick={() => setSelectedSighting(null)} aria-label="Close">
+                <button type="button" className="icon-btn" onClick={() => { setSelectedSighting(null); setConfirmDeleteId(null); }} aria-label="Close">
                   <Icon name="close" size={16} />
                 </button>
               </div>
@@ -1447,6 +1506,22 @@ export default function App() {
               {Boolean(s.notes) && (
                 <div className="muted" style={{ padding: "10px 12px", borderRadius: 12, background: "rgba(5,14,11,0.65)", border: "1px solid var(--border)" }}>
                   {String(s.notes)}
+                </div>
+              )}
+              {canDeleteThis && (
+                <div className="row" style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border)", justifyContent: "flex-end" }}>
+                  {confirmDeleteId === sid ? (
+                    <>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmDeleteId(null)}>Cancel</button>
+                      <button type="button" className="btn btn-bad btn-sm" disabled={deletingId === sid} onClick={() => void handleDelete(sid)}>
+                        {deletingId === sid ? "Deleting..." : "Confirm Delete"}
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" className="btn btn-bad btn-sm" onClick={() => setConfirmDeleteId(sid)}>
+                      Delete Sighting
+                    </button>
+                  )}
                 </div>
               )}
             </div>

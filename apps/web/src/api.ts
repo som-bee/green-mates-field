@@ -39,6 +39,7 @@ export const api = {
   mapPoints: (taxon = "all") => reqJson<{ points: MapPoint[] }>(`/api/map?taxon=${encodeURIComponent(taxon)}`),
   reviewQueue: () => reqJson<{ queue: Record<string, unknown>[] }>("/api/reviews/queue"),
   reidentify: (id: string) => reqJson<{ ok: boolean; status: string }>(`/api/sightings/${id}/reidentify`, { method: "POST" }),
+  deleteSighting: (id: string) => reqJson<{ ok: boolean; deletedObjects: number }>(`/api/sightings/${id}`, { method: "DELETE" }),
   submitReview: (id: string, body: Record<string, unknown>) =>
     reqJson<{ ok: boolean; status: string }>(`/api/sightings/${id}/review`, { method: "POST", body: JSON.stringify(body) }),
   listSpecies: (q = "") => reqJson<{ species: CachedSpecies[] }>(`/api/species${q ? `?q=${encodeURIComponent(q)}` : ""}`),

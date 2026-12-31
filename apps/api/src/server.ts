@@ -147,7 +147,7 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
     raw.write(`event: ready\ndata: ${JSON.stringify({ ok: true })}\n\n`);
 
     const unsubscribe = eventHub.subscribe((ev) => {
-      const visible = ev.ownerId === sess.uid || privileged || ev.status === "VERIFIED";
+      const visible = ev.ownerId === sess.uid || privileged || ev.status === "VERIFIED" || ev.type === "sighting_deleted";
       if (!visible) return;
       try {
         raw.write(
@@ -680,6 +680,72 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
     } finally {
       client.release();
     }
+  });
+
+  // --- Role-safe Hard Delete (DB cascade + R2 object cleanup + live SSE) ---
+  app.delete("/api/sightings/:id", async (req, reply) => {
+    const sess = requireAuth(req, reply);
+    if (!sess) return;
+    const { id } = req.params as { id: string };
+    if (!z.string().uuid().safeParse(id).success) {
+      return reply.code(400).send({ error: "Invalid sighting id" });
+    }
+
+    const isCoord = hasRole(sess.role, ["coordinator"]);
+    const keysToDelete: string[] = [];
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const sRes = await client.query<{ id: string; user_id: string; status: string }>(
+        "SELECT id, user_id, status FROM sightings WHERE id = $1 FOR UPDATE",
+        [id]
+      );
+      const row = sRes.rows[0];
+      if (!row) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "Sighting not found" });
+      }
+      if (!isCoord) {
+        if (row.user_id !== sess.uid) {
+          await client.query("ROLLBACK");
+          return reply.code(403).send({ error: "You can only delete your own sightings" });
+        }
+        if (row.status === "VERIFIED") {
+          await client.query("ROLLBACK");
+          return reply.code(403).send({ error: "Verified PBR sightings can only be deleted by a coordinator" });
+        }
+      }
+
+      const mediaRes = await client.query<{
+        raw_key: string | null;
+        storage_key: string | null;
+        thumb_key: string | null;
+        ai_key: string | null;
+      }>("SELECT raw_key, storage_key, thumb_key, ai_key FROM media_assets WHERE sighting_id = $1", [id]);
+      for (const m of mediaRes.rows) {
+        for (const k of [m.raw_key, m.storage_key, m.thumb_key, m.ai_key]) {
+          if (k && !keysToDelete.includes(k)) keysToDelete.push(k);
+        }
+      }
+
+      await client.query("DELETE FROM sightings WHERE id = $1", [id]);
+      await emitFieldEvent(client, {
+        type: "sighting_deleted",
+        sightingId: id,
+        ownerId: row.user_id,
+        status: "DELETED",
+      });
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    // Best-effort cleanup of R2/local storage variants after commit so DB never holds broken refs.
+    await Promise.all(keysToDelete.map((k) => storage.deleteObject(k).catch(() => {})));
+    return { ok: true, deletedObjects: keysToDelete.length };
   });
 
   // --- PBR Summary, AI Eval & Export ---
