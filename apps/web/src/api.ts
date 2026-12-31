@@ -7,6 +7,13 @@ export interface AuthUser {
   role: "contributor" | "reviewer" | "coordinator";
 }
 
+export class HttpError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = "HttpError";
+  }
+}
+
 async function reqJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
     credentials: "include",
@@ -14,7 +21,7 @@ async function reqJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
     ...opts,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
+  if (!res.ok) throw new HttpError((data as { error?: string }).error || `HTTP ${res.status}`, res.status);
   return data as T;
 }
 

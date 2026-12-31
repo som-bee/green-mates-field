@@ -1,8 +1,43 @@
 import L from "leaflet";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type AuthUser, type MapPoint, syncSighting } from "./api";
+import { api, type AuthUser, HttpError, type MapPoint, syncSighting } from "./api";
 import { compressPhoto } from "./compress";
 import { enqueueOffline, listOfflineQueue, type QueuedSighting, removeOffline } from "./db";
+
+const CACHED_USER_KEY = "gmf_cached_user_v1";
+const CACHED_LOG_KEY = "gmf_cached_log_v1";
+
+function readCachedUser(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem(CACHED_USER_KEY);
+    return raw ? (JSON.parse(raw) as AuthUser) : null;
+  } catch { return null; }
+}
+function writeCachedUser(u: AuthUser | null) {
+  try {
+    if (u) localStorage.setItem(CACHED_USER_KEY, JSON.stringify(u));
+    else localStorage.removeItem(CACHED_USER_KEY);
+  } catch {}
+}
+function readCachedLog(): Record<string, unknown>[] {
+  try {
+    const raw = localStorage.getItem(CACHED_LOG_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, unknown>[]) : [];
+  } catch { return []; }
+}
+function writeCachedLog(rows: Record<string, unknown>[]) {
+  try { localStorage.setItem(CACHED_LOG_KEY, JSON.stringify(rows.slice(0, 100))); } catch {}
+}
+
+function OfflineThumb({ blob }: { blob: Blob }) {
+  const [url, setUrl] = useState<string>("");
+  useEffect(() => {
+    const u = URL.createObjectURL(blob);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [blob]);
+  return url ? <img src={url} alt="" style={{ width: 52, height: 52, borderRadius: 10, objectFit: "cover", flexShrink: 0 }} /> : null;
+}
 
 type Tab = "capture" | "log" | "map" | "review" | "pbr" | "users";
 const HABITATS = ["wetland", "agricultural", "orchard", "woodland", "pond", "roadside", "urban", "other"];
@@ -159,14 +194,16 @@ export default function App() {
 
   const refreshMyData = useCallback(async (u: AuthUser | null) => {
     if (!u) return;
-    api.mySightings().then((r) => setMyList(r.sightings)).catch(() => {});
+    api.mySightings()
+      .then((r) => { setMyList(r.sightings); writeCachedLog(r.sightings); })
+      .catch(() => {});
     if (u.role === "reviewer" || u.role === "coordinator") {
       api.reviewQueue().then((r) => { setReviewQueue(r.queue); setReviewCount(r.queue.length); }).catch(() => {});
     }
   }, []);
 
   const syncAll = useCallback(async () => {
-    if (!navigator.onLine || !user) return;
+    if (!navigator.onLine || !user || syncing) return;
     const items = await listOfflineQueue();
     if (!items.length) return;
     setSyncing(true);
@@ -176,6 +213,11 @@ export default function App() {
           await syncSighting(item);
           await removeOffline(item.clientUuid);
         } catch (err) {
+          if (err instanceof HttpError && err.status === 401) {
+            setUser(null);
+            writeCachedUser(null);
+            break;
+          }
           await enqueueOffline({ ...item, attempts: item.attempts + 1, lastError: err instanceof Error ? err.message : String(err) });
         }
       }
@@ -184,15 +226,40 @@ export default function App() {
     } finally {
       setSyncing(false);
     }
-  }, [user, refreshQueue, refreshMyData]);
+  }, [user, syncing, refreshQueue, refreshMyData]);
 
   useEffect(() => {
+    // Hydrate immediately from cached user & log so cold-start in zero-signal treks opens Capture/My Log cleanly.
+    const cachedUser = readCachedUser();
+    const cachedLog = readCachedLog();
+    if (cachedLog.length) setMyList(cachedLog);
+    if (cachedUser) {
+      setUser(cachedUser);
+      setLoadingAuth(false);
+    }
     api.me()
-      .then((d) => { setUser(d.user); void refreshMyData(d.user); })
-      .catch(() => {})
+      .then((d) => {
+        setUser(d.user);
+        writeCachedUser(d.user);
+        void refreshMyData(d.user);
+      })
+      .catch((err) => {
+        // Clear cached session ONLY on explicit 401, never on network failure / offline.
+        if (err instanceof HttpError && err.status === 401) {
+          setUser(null);
+          writeCachedUser(null);
+        }
+      })
       .finally(() => setLoadingAuth(false));
     void refreshQueue();
   }, [refreshQueue, refreshMyData]);
+
+  // Retry pending offline queue periodically whenever online (handles flaky/flapping trek signal).
+  useEffect(() => {
+    if (!user || !online || offlineQueue.length === 0) return;
+    const timer = setInterval(() => { void syncAll(); }, 25_000);
+    return () => clearInterval(timer);
+  }, [user, online, offlineQueue.length, syncAll]);
 
   useEffect(() => {
     const onOnline = () => { setOnline(true); void syncAll(); };
@@ -204,7 +271,7 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    if (tab === "log") api.mySightings().then((r) => setMyList(r.sightings)).catch(() => {});
+    if (tab === "log") api.mySightings().then((r) => { setMyList(r.sightings); writeCachedLog(r.sightings); }).catch(() => {});
     if (tab === "map") api.mapPoints(mapTaxon).then((r) => setMapPoints(r.points)).catch(() => {});
     if (tab === "review" && (user.role === "reviewer" || user.role === "coordinator")) {
       api.reviewQueue().then((r) => { setReviewQueue(r.queue); setReviewCount(r.queue.length); }).catch(() => {});
@@ -252,11 +319,12 @@ export default function App() {
       if (authMode === "login") {
         const res = await api.login(email, password);
         setUser(res.user);
+        writeCachedUser(res.user);
         void refreshMyData(res.user);
       } else {
         const res = await api.register(email, password, displayName);
         if (res.pendingApproval) { setAuthMsg(res.message || "Pending coordinator approval."); setAuthMode("login"); }
-        else if (res.user) { setUser(res.user); void refreshMyData(res.user); }
+        else if (res.user) { setUser(res.user); writeCachedUser(res.user); void refreshMyData(res.user); }
       }
     } catch (err) {
       setAuthErr(err instanceof Error ? err.message : String(err));
@@ -434,7 +502,7 @@ export default function App() {
                 {syncing ? "Syncing..." : `Sync ${offlineQueue.length}`}
               </button>
             )}
-            <button className="btn btn-ghost btn-sm" onClick={() => api.logout().then(() => setUser(null))} title="Sign Out">
+            <button className="btn btn-ghost btn-sm" onClick={() => { writeCachedUser(null); writeCachedLog([]); api.logout().finally(() => setUser(null)); }} title="Sign Out">
               <Icon name="logout" size={14} />
             </button>
           </div>
@@ -558,11 +626,17 @@ export default function App() {
                 </div>
                 {offlineQueue.map((q) => (
                   <div key={q.clientUuid} className="list-row">
-                    <div>
-                      <strong style={{ textTransform: "capitalize" }}>{HABITAT_EMOJI[q.habitat]} {q.habitat}</strong>
-                      <div className="muted">{Math.round(q.photoBlob.size / 1024)} KB · {q.lat.toFixed(4)}, {q.lng.toFixed(4)} {q.lastError ? `· ${q.lastError}` : ""}</div>
+                    <div className="row" style={{ gap: 10 }}>
+                      <OfflineThumb blob={q.photoBlob} />
+                      <div>
+                        <strong style={{ textTransform: "capitalize" }}>{HABITAT_EMOJI[q.habitat]} {q.habitat}</strong>
+                        <div className="muted">{Math.round(q.photoBlob.size / 1024)} KB · {q.lat.toFixed(4)}, {q.lng.toFixed(4)} {q.lastError ? `· ${q.lastError}` : ""}</div>
+                      </div>
                     </div>
-                    <span className="badge b-warn">Queued ({q.attempts})</span>
+                    <div className="row">
+                      <span className="badge b-warn">Queued ({q.attempts})</span>
+                      <button className="btn btn-bad btn-sm" onClick={() => removeOffline(q.clientUuid).then(refreshQueue)}>Remove</button>
+                    </div>
                   </div>
                 ))}
               </div>
