@@ -193,6 +193,13 @@ export default function App() {
   const [users, setUsers] = useState<Record<string, unknown>[]>([]);
   const [reviewCount, setReviewCount] = useState(0);
   const [selectedSighting, setSelectedSighting] = useState<Record<string, unknown> | null>(null);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [liveToast, setLiveToast] = useState<string | null>(null);
+
+  const tabRef = useRef<Tab>(tab);
+  const mapTaxonRef = useRef(mapTaxon);
+  useEffect(() => { tabRef.current = tab; }, [tab]);
+  useEffect(() => { mapTaxonRef.current = mapTaxon; }, [mapTaxon]);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -294,11 +301,68 @@ export default function App() {
 
   useEffect(() => {
     const onOnline = () => { setOnline(true); void syncAll(); };
-    const onOffline = () => setOnline(false);
+    const onOffline = () => { setOnline(false); setLiveConnected(false); };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     return () => { window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); };
   }, [syncAll]);
+
+  // Real-time SSE updates backed by Postgres LISTEN/NOTIFY (auto-reconnects on flaky signal).
+  useEffect(() => {
+    if (!user || !online || typeof EventSource === "undefined") {
+      setLiveConnected(false);
+      return;
+    }
+    const es = new EventSource("/api/events", { withCredentials: true });
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const showToast = (msg: string) => {
+      setLiveToast(msg);
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => setLiveToast(null), 3200);
+    };
+
+    const scheduleRefresh = (ev: { status: string; mine?: boolean }) => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        if (ev.mine) {
+          api.mySightings().then((r) => { setMyList(r.sightings); writeCachedLog(r.sightings); }).catch(() => {});
+        }
+        if (user.role === "reviewer" || user.role === "coordinator") {
+          api.reviewQueue().then((r) => { setReviewQueue(r.queue); setReviewCount(r.queue.length); }).catch(() => {});
+        }
+        if (tabRef.current === "map" && ev.status === "VERIFIED") {
+          api.mapPoints(mapTaxonRef.current).then((r) => setMapPoints(r.points)).catch(() => {});
+        }
+        if (tabRef.current === "pbr") {
+          api.pbrSummary().then(setPbr).catch(() => {});
+        }
+      }, 250);
+    };
+
+    es.addEventListener("ready", () => setLiveConnected(true));
+    es.addEventListener("sighting", (raw) => {
+      try {
+        const ev = JSON.parse((raw as MessageEvent).data) as { status: string; mine?: boolean; type?: string };
+        scheduleRefresh(ev);
+        if (ev.status !== "UPLOADED") {
+          const label = statusMeta(ev.status).label;
+          showToast(ev.mine ? `Your sighting is now ${label}` : `Queue updated · ${label}`);
+        }
+      } catch {
+        // Ignore malformed SSE payloads.
+      }
+    });
+    es.onerror = () => setLiveConnected(false);
+
+    return () => {
+      setLiveConnected(false);
+      if (refreshTimer) clearTimeout(refreshTimer);
+      if (toastTimer) clearTimeout(toastTimer);
+      es.close();
+    };
+  }, [user, online]);
 
   useEffect(() => {
     if (!user) return;
@@ -524,9 +588,12 @@ export default function App() {
           </nav>
 
           <div className="header-right">
-            <span className={`net-pill ${online ? "" : "off"}`} title={online ? "Online" : "Offline mode"}>
-              <span className={`status-dot ${online ? "" : "off"}`} style={{ marginRight: 0 }} />
-              <span className="net-label">{online ? "Online" : "Offline"}</span>
+            <span
+              className={`net-pill ${online ? "" : "off"}`}
+              title={online ? (liveConnected ? "Online · Live SSE connected" : "Online · Reconnecting live stream") : "Offline mode"}
+            >
+              <span className={`status-dot ${online ? (liveConnected ? "live" : "") : "off"}`} style={{ marginRight: 0 }} />
+              <span className="net-label">{online ? (liveConnected ? "Live" : "Online") : "Offline"}</span>
             </span>
             {offlineQueue.length > 0 && (
               <button className="btn btn-warn btn-sm" onClick={() => void syncAll()} disabled={syncing || !online}>
@@ -1038,6 +1105,13 @@ export default function App() {
           </div>
         );
       })()}
+
+      {liveToast && (
+        <div className="live-toast" role="status" aria-live="polite">
+          <span className="status-dot live" style={{ marginRight: 0 }} />
+          <span>{liveToast}</span>
+        </div>
+      )}
 
       <nav className="mobile-nav" aria-label="Mobile Navigation">
         {navItems.map((n) => (

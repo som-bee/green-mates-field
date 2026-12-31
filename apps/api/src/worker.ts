@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import sharp from "sharp";
 import type { ApiConfig } from "./config.js";
+import { emitFieldEvent } from "./events.js";
 import { isSensitiveStatus } from "./geo.js";
 import { claimNextJob, completeJob, enqueueJob, failJob, type JobRow } from "./queue.js";
 import type { MediaStorage } from "./storage.js";
@@ -59,24 +60,45 @@ async function handleProcessMedia(pool: Pool, storage: MediaStorage, cfg: ApiCon
   await storage.deleteObject(asset.raw_key).catch(() => {});
 
   await pool.query(`UPDATE sightings SET status = 'AI_PROCESSING', updated_at = NOW() WHERE id = $1`, [job.sighting_id]);
+  const ownerRes = await pool.query<{ user_id: string }>(`SELECT user_id FROM sightings WHERE id = $1`, [job.sighting_id]);
+  if (ownerRes.rows[0]) {
+    await emitFieldEvent(pool, {
+      type: "sighting_updated",
+      sightingId: job.sighting_id,
+      ownerId: ownerRes.rows[0].user_id,
+      status: "AI_PROCESSING",
+    });
+  }
   await enqueueJob(pool, job.sighting_id, "ai_identify", cfg.workerMaxAttempts);
 }
 
 async function handleAiIdentify(pool: Pool, storage: MediaStorage, cfg: ApiConfig, job: JobRow): Promise<void> {
   if (!cfg.aiGatewayAgentToken) {
     // Graceful degradation when AI token isn't wired yet — send straight to human review queue.
-    await pool.query(`UPDATE sightings SET status = 'NEEDS_REVIEW', updated_at = NOW() WHERE id = $1`, [job.sighting_id]);
+    const upd = await pool.query<{ user_id: string }>(
+      `UPDATE sightings SET status = 'NEEDS_REVIEW', updated_at = NOW() WHERE id = $1 RETURNING user_id`,
+      [job.sighting_id]
+    );
+    if (upd.rows[0]) {
+      await emitFieldEvent(pool, {
+        type: "sighting_updated",
+        sightingId: job.sighting_id,
+        ownerId: upd.rows[0].user_id,
+        status: "NEEDS_REVIEW",
+      });
+    }
     return;
   }
 
   const { rows } = await pool.query<{
+    user_id: string;
     habitat: string;
     notes: string;
     lat: number;
     lng: number;
     ai_key: string | null;
   }>(
-    `SELECT s.habitat, s.notes, s.lat, s.lng, m.ai_key
+    `SELECT s.user_id, s.habitat, s.notes, s.lat, s.lng, m.ai_key
      FROM sightings s
      LEFT JOIN media_assets m ON m.sighting_id = s.id AND m.processed = TRUE
      WHERE s.id = $1
@@ -85,7 +107,18 @@ async function handleAiIdentify(pool: Pool, storage: MediaStorage, cfg: ApiConfi
   );
   const row = rows[0];
   if (!row || !row.ai_key) {
-    await pool.query(`UPDATE sightings SET status = 'NEEDS_REVIEW', updated_at = NOW() WHERE id = $1`, [job.sighting_id]);
+    const upd = await pool.query<{ user_id: string }>(
+      `UPDATE sightings SET status = 'NEEDS_REVIEW', updated_at = NOW() WHERE id = $1 RETURNING user_id`,
+      [job.sighting_id]
+    );
+    if (upd.rows[0]) {
+      await emitFieldEvent(pool, {
+        type: "sighting_updated",
+        sightingId: job.sighting_id,
+        ownerId: upd.rows[0].user_id,
+        status: "NEEDS_REVIEW",
+      });
+    }
     return;
   }
 
@@ -132,6 +165,12 @@ async function handleAiIdentify(pool: Pool, storage: MediaStorage, cfg: ApiConfi
      WHERE id = $1`,
     [job.sighting_id, nextStatus, sensitive]
   );
+  await emitFieldEvent(pool, {
+    type: "sighting_updated",
+    sightingId: job.sighting_id,
+    ownerId: row.user_id,
+    status: nextStatus,
+  });
 }
 
 export async function runWorkerTick(pool: Pool, storage: MediaStorage, cfg: ApiConfig): Promise<boolean> {
@@ -150,7 +189,20 @@ export async function runWorkerTick(pool: Pool, storage: MediaStorage, cfg: ApiC
     const outcome = await failJob(pool, job, msg);
     if (outcome === "failed") {
       // Never leave a contributor's sighting stuck in processing — route cleanly to human review.
-      await pool.query(`UPDATE sightings SET status = 'NEEDS_REVIEW', updated_at = NOW() WHERE id = $1`, [job.sighting_id]).catch(() => {});
+      const upd = await pool
+        .query<{ user_id: string }>(
+          `UPDATE sightings SET status = 'NEEDS_REVIEW', updated_at = NOW() WHERE id = $1 RETURNING user_id`,
+          [job.sighting_id]
+        )
+        .catch(() => null);
+      if (upd?.rows[0]) {
+        await emitFieldEvent(pool, {
+          type: "sighting_updated",
+          sightingId: job.sighting_id,
+          ownerId: upd.rows[0].user_id,
+          status: "NEEDS_REVIEW",
+        });
+      }
     }
     console.error(`[worker] job #${job.id} (${job.kind}) ${outcome}: ${msg}`);
   }

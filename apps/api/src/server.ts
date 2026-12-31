@@ -18,6 +18,7 @@ import {
   verifySession,
 } from "./auth.js";
 import type { ApiConfig } from "./config.js";
+import { emitFieldEvent, FieldEventHub } from "./events.js";
 import { csvEscape, fuzzLatLng, isSensitiveStatus } from "./geo.js";
 import { enqueueJob } from "./queue.js";
 import type { MediaStorage } from "./storage.js";
@@ -88,6 +89,11 @@ async function notifyNtfy(cfg: ApiConfig, title: string, msg: string): Promise<v
 
 export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: ApiConfig) {
   const app = Fastify({ logger: false, trustProxy: cfg.trustProxy, bodyLimit: 10 * 1024 * 1024 });
+  const eventHub = new FieldEventHub(cfg.databaseUrl);
+  eventHub.start();
+  app.addHook("onClose", async () => {
+    await eventHub.close();
+  });
 
   // Support raw image PUT uploads strictly when using the local dev/CI fallback storage driver.
   app.addContentTypeParser(["image/jpeg", "image/png", "image/webp", "application/octet-stream"], { parseAs: "buffer" }, (_req, body, done) => {
@@ -118,7 +124,69 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
     ok: true,
     storage: storage.driver,
     aiGatewayConfigured: Boolean(cfg.aiGatewayAgentToken),
+    sseSubscribers: eventHub.subscriberCount(),
   }));
+
+  // --- Real-time SSE Stream (backed by Postgres LISTEN/NOTIFY) ---
+  app.get("/api/events", async (req, reply) => {
+    const sess = requireAuth(req, reply);
+    if (!sess) return;
+
+    const privileged = hasRole(sess.role, ["reviewer", "coordinator"]);
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    raw.flushHeaders?.();
+    raw.write("retry: 3000\n");
+    raw.write(`event: ready\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+
+    const unsubscribe = eventHub.subscribe((ev) => {
+      const visible = ev.ownerId === sess.uid || privileged || ev.status === "VERIFIED";
+      if (!visible) return;
+      try {
+        raw.write(
+          `event: sighting\ndata: ${JSON.stringify({
+            type: ev.type,
+            sightingId: ev.sightingId,
+            status: ev.status,
+            mine: ev.ownerId === sess.uid,
+            at: ev.at,
+          })}\n\n`
+        );
+      } catch {
+        cleanup();
+      }
+    });
+
+    const heartbeat = setInterval(() => {
+      try {
+        raw.write(": ping\n\n");
+      } catch {
+        cleanup();
+      }
+    }, 25_000);
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      clearInterval(heartbeat);
+      unsubscribe();
+      try {
+        if (!raw.writableEnded) raw.end();
+      } catch {
+        // Ignore already-closed sockets.
+      }
+    };
+
+    req.raw.on("close", cleanup);
+    raw.on("close", cleanup);
+  });
 
   // --- Auth & Coordinator Approval ---
   app.post("/api/auth/register", async (req, reply) => {
@@ -300,6 +368,12 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
         [sightingId, d.rawKey, d.mimeType]
       );
       await enqueueJob(client, sightingId, "process_media", cfg.workerMaxAttempts);
+      await emitFieldEvent(client, {
+        type: "sighting_created",
+        sightingId,
+        ownerId: sess.uid,
+        status: "UPLOADED",
+      });
       await client.query("COMMIT");
       return reply.code(201).send({ id: sightingId, status: "UPLOADED", deduplicated: false });
     } catch (err) {
@@ -452,11 +526,12 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const sRes = await client.query("SELECT id FROM sightings WHERE id = $1", [id]);
+      const sRes = await client.query<{ id: string; user_id: string }>("SELECT id, user_id FROM sightings WHERE id = $1", [id]);
       if (!sRes.rowCount) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Sighting not found" });
       }
+      const ownerId = sRes.rows[0].user_id;
 
       let speciesId: string | null = null;
       let sensitive = false;
@@ -514,6 +589,12 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
          WHERE id = $1`,
         [id, nextStatus, speciesId, sensitive]
       );
+      await emitFieldEvent(client, {
+        type: "sighting_updated",
+        sightingId: id,
+        ownerId,
+        status: nextStatus,
+      });
       await client.query("COMMIT");
       return { ok: true, status: nextStatus, speciesId };
     } catch (err) {
