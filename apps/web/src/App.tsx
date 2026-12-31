@@ -1,5 +1,5 @@
 import L from "leaflet";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type AuthUser, type MapPoint, syncSighting } from "./api";
 import { compressPhoto } from "./compress";
 import { enqueueOffline, listOfflineQueue, type QueuedSighting, removeOffline } from "./db";
@@ -7,12 +7,63 @@ import { enqueueOffline, listOfflineQueue, type QueuedSighting, removeOffline } 
 type Tab = "capture" | "log" | "map" | "review" | "pbr" | "users";
 const HABITATS = ["wetland", "agricultural", "orchard", "woodland", "pond", "roadside", "urban", "other"];
 const TAXONS = ["all", "bird", "butterfly", "flora", "reptile", "mammal", "insect", "amphibian", "other"];
+const LOG_FILTERS = ["all", "VERIFIED", "AI_SUGGESTED", "NEEDS_REVIEW", "UPLOADED"];
 
-function statusBadge(s: string) {
-  if (s === "VERIFIED") return "badge b-ok";
-  if (s === "AI_SUGGESTED") return "badge b-info";
-  if (s === "NEEDS_REVIEW" || s === "AI_PROCESSING" || s === "UPLOADED") return "badge b-warn";
-  return "badge b-bad";
+const HABITAT_EMOJI: Record<string, string> = {
+  wetland: "🌾",
+  agricultural: "🌱",
+  orchard: "🌳",
+  woodland: "🌲",
+  pond: "💧",
+  roadside: "🛣️",
+  urban: "🏘️",
+  other: "📍",
+};
+
+function Icon({ name, size = 16 }: { name: string; size?: number }) {
+  const p = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  switch (name) {
+    case "camera":
+      return <svg {...p}><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>;
+    case "log":
+      return <svg {...p}><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>;
+    case "map":
+      return <svg {...p}><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>;
+    case "review":
+      return <svg {...p}><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>;
+    case "pbr":
+      return <svg {...p}><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>;
+    case "users":
+      return <svg {...p}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>;
+    case "pin":
+      return <svg {...p}><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>;
+    case "spark":
+      return <svg {...p}><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>;
+    case "download":
+      return <svg {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>;
+    case "check":
+      return <svg {...p}><polyline points="20 6 9 17 4 12"/></svg>;
+    case "logout":
+      return <svg {...p}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>;
+    default:
+      return null;
+  }
+}
+
+function statusMeta(s: string): { cls: string; label: string } {
+  if (s === "VERIFIED") return { cls: "badge b-ok", label: "Verified" };
+  if (s === "AI_SUGGESTED") return { cls: "badge b-info", label: "AI Suggested" };
+  if (s === "NEEDS_REVIEW") return { cls: "badge b-warn", label: "Needs Review" };
+  if (s === "AI_PROCESSING" || s === "UPLOADED") return { cls: "badge b-warn", label: "Processing" };
+  if (s === "NEEDS_PHOTO") return { cls: "badge b-bad", label: "Needs Photo" };
+  if (s === "REJECTED") return { cls: "badge b-bad", label: "Rejected" };
+  return { cls: "badge", label: s };
+}
+
+function confClass(pct: number) {
+  if (pct >= 85) return "conf-fill";
+  if (pct >= 55) return "conf-fill mid";
+  return "conf-fill low";
 }
 
 function MapCanvas({ points }: { points: MapPoint[] }) {
@@ -22,11 +73,10 @@ function MapCanvas({ points }: { points: MapPoint[] }) {
 
   useEffect(() => {
     if (!elRef.current || mapRef.current) return;
-    // Default centered on Tarakeshwar, West Bengal
     const map = L.map(elRef.current).setView([22.885, 88.015], 12);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap",
-      maxZoom: 18,
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+      attribution: "&copy; OpenStreetMap &copy; CARTO",
+      maxZoom: 19,
     }).addTo(map);
     layerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -42,18 +92,22 @@ function MapCanvas({ points }: { points: MapPoint[] }) {
     group.clearLayers();
     for (const p of points) {
       const marker = L.circleMarker([p.lat, p.lng], {
-        radius: 8,
+        radius: 9,
         color: p.fuzzed ? "#fbbf24" : "#34d399",
         fillColor: p.fuzzed ? "#fbbf24" : "#34d399",
-        fillOpacity: 0.55,
+        fillOpacity: 0.65,
         weight: 2,
       });
       marker.bindPopup(
-        `<strong>${p.commonName}</strong><br/><em>${p.scientificName}</em>` +
+        `<div style="min-width:170px"><strong>${p.commonName}</strong><br/><em style="opacity:.8">${p.scientificName}</em>` +
           (p.localNameBn ? `<br/>${p.localNameBn}` : "") +
-          `<br/><small>${p.taxonGroup} · ${p.habitat}${p.fuzzed ? " · approx. location" : ""}</small>`
+          `<br/><small style="opacity:.7">${p.taxonGroup} · ${p.habitat}${p.fuzzed ? " · approx. area" : ""}</small></div>`
       );
       marker.addTo(group);
+    }
+    if (points.length > 0 && mapRef.current) {
+      const bounds = L.latLngBounds(points.map((p) => [p.lat, p.lng] as [number, number]));
+      mapRef.current.fitBounds(bounds.pad(0.25), { maxZoom: 14 });
     }
   }, [points]);
 
@@ -70,35 +124,45 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
 
-  const [tab, setTab] = useState<Tab>("capture");
+  const [tab, setTab] = useState<Tab>("log");
   const [online, setOnline] = useState(navigator.onLine);
   const [offlineQueue, setOfflineQueue] = useState<QueuedSighting[]>([]);
   const [syncing, setSyncing] = useState(false);
 
-  // Capture form
+  // Capture
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [lat, setLat] = useState<string>("22.8850");
-  const [lng, setLng] = useState<string>("88.0150");
+  const [photoMeta, setPhotoMeta] = useState("");
+  const [lat, setLat] = useState("22.88500");
+  const [lng, setLng] = useState("88.01500");
   const [gpsMsg, setGpsMsg] = useState("");
   const [habitat, setHabitat] = useState("wetland");
   const [notes, setNotes] = useState("");
   const [captureMsg, setCaptureMsg] = useState("");
   const [captureErr, setCaptureErr] = useState("");
+  const [saving, setSaving] = useState(false);
 
   // Data tabs
   const [myList, setMyList] = useState<Record<string, unknown>[]>([]);
+  const [logFilter, setLogFilter] = useState("all");
+  const [logSearch, setLogSearch] = useState("");
   const [mapPoints, setMapPoints] = useState<MapPoint[]>([]);
   const [mapTaxon, setMapTaxon] = useState("all");
   const [reviewQueue, setReviewQueue] = useState<Record<string, unknown>[]>([]);
   const [overrideDraft, setOverrideDraft] = useState<Record<string, { common: string; sci: string; taxon: string }>>({});
   const [pbr, setPbr] = useState<Awaited<ReturnType<typeof api.pbrSummary>> | null>(null);
   const [users, setUsers] = useState<Record<string, unknown>[]>([]);
+  const [reviewCount, setReviewCount] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const refreshQueue = useCallback(async () => setOfflineQueue(await listOfflineQueue()), []);
 
-  const refreshQueue = useCallback(async () => {
-    setOfflineQueue(await listOfflineQueue());
+  const refreshMyData = useCallback(async (u: AuthUser | null) => {
+    if (!u) return;
+    api.mySightings().then((r) => setMyList(r.sightings)).catch(() => {});
+    if (u.role === "reviewer" || u.role === "coordinator") {
+      api.reviewQueue().then((r) => { setReviewQueue(r.queue); setReviewCount(r.queue.length); }).catch(() => {});
+    }
   }, []);
 
   const syncAll = useCallback(async () => {
@@ -112,43 +176,30 @@ export default function App() {
           await syncSighting(item);
           await removeOffline(item.clientUuid);
         } catch (err) {
-          await enqueueOffline({
-            ...item,
-            attempts: item.attempts + 1,
-            lastError: err instanceof Error ? err.message : String(err),
-          });
+          await enqueueOffline({ ...item, attempts: item.attempts + 1, lastError: err instanceof Error ? err.message : String(err) });
         }
       }
       await refreshQueue();
-      if (tab === "log") {
-        const res = await api.mySightings();
-        setMyList(res.sightings);
-      }
+      await refreshMyData(user);
     } finally {
       setSyncing(false);
     }
-  }, [user, refreshQueue, tab]);
+  }, [user, refreshQueue, refreshMyData]);
 
   useEffect(() => {
     api.me()
-      .then((d) => setUser(d.user))
+      .then((d) => { setUser(d.user); void refreshMyData(d.user); })
       .catch(() => {})
       .finally(() => setLoadingAuth(false));
     void refreshQueue();
-  }, [refreshQueue]);
+  }, [refreshQueue, refreshMyData]);
 
   useEffect(() => {
-    const onOnline = () => {
-      setOnline(true);
-      void syncAll();
-    };
+    const onOnline = () => { setOnline(true); void syncAll(); };
     const onOffline = () => setOnline(false);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
-    return () => {
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
-    };
+    return () => { window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); };
   }, [syncAll]);
 
   useEffect(() => {
@@ -156,27 +207,40 @@ export default function App() {
     if (tab === "log") api.mySightings().then((r) => setMyList(r.sightings)).catch(() => {});
     if (tab === "map") api.mapPoints(mapTaxon).then((r) => setMapPoints(r.points)).catch(() => {});
     if (tab === "review" && (user.role === "reviewer" || user.role === "coordinator")) {
-      api.reviewQueue().then((r) => setReviewQueue(r.queue)).catch(() => {});
+      api.reviewQueue().then((r) => { setReviewQueue(r.queue); setReviewCount(r.queue.length); }).catch(() => {});
     }
     if (tab === "pbr") api.pbrSummary().then(setPbr).catch(() => {});
-    if (tab === "users" && user.role === "coordinator") {
-      api.listUsers().then((r) => setUsers(r.users)).catch(() => {});
-    }
+    if (tab === "users" && user.role === "coordinator") api.listUsers().then((r) => setUsers(r.users)).catch(() => {});
   }, [tab, user, mapTaxon]);
 
+  const filteredLog = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    return myList.filter((s) => {
+      if (logFilter !== "all" && String(s.status) !== logFilter) return false;
+      if (!q) return true;
+      return `${s.confirmed_common || ""} ${s.ai_common || ""} ${s.confirmed_scientific || ""} ${s.ai_scientific || ""} ${s.habitat || ""}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [myList, logFilter, logSearch]);
+
+  const logStats = useMemo(() => {
+    const verified = myList.filter((s) => s.status === "VERIFIED").length;
+    const suggested = myList.filter((s) => s.status === "AI_SUGGESTED").length;
+    const review = myList.filter((s) => s.status === "NEEDS_REVIEW").length;
+    return { total: myList.length, verified, suggested, review };
+  }, [myList]);
+
   const locate = () => {
-    if (!navigator.geolocation) {
-      setGpsMsg("Geolocation unavailable — enter manually.");
-      return;
-    }
-    setGpsMsg("Getting GPS fix...");
+    if (!navigator.geolocation) { setGpsMsg("Geolocation unavailable"); return; }
+    setGpsMsg("Acquiring GPS...");
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLat(pos.coords.latitude.toFixed(5));
         setLng(pos.coords.longitude.toFixed(5));
-        setGpsMsg(`GPS locked (±${Math.round(pos.coords.accuracy)}m)`);
+        setGpsMsg(`Locked ±${Math.round(pos.coords.accuracy)}m`);
       },
-      () => setGpsMsg("GPS denied — using manual pin.")
+      () => setGpsMsg("GPS blocked — manual coordinates")
     );
   };
 
@@ -188,14 +252,11 @@ export default function App() {
       if (authMode === "login") {
         const res = await api.login(email, password);
         setUser(res.user);
+        void refreshMyData(res.user);
       } else {
         const res = await api.register(email, password, displayName);
-        if (res.pendingApproval) {
-          setAuthMsg(res.message || "Pending coordinator approval.");
-          setAuthMode("login");
-        } else if (res.user) {
-          setUser(res.user);
-        }
+        if (res.pendingApproval) { setAuthMsg(res.message || "Pending coordinator approval."); setAuthMode("login"); }
+        else if (res.user) { setUser(res.user); void refreshMyData(res.user); }
       }
     } catch (err) {
       setAuthErr(err instanceof Error ? err.message : String(err));
@@ -206,10 +267,8 @@ export default function App() {
     e.preventDefault();
     setCaptureErr("");
     setCaptureMsg("");
-    if (!photoFile) {
-      setCaptureErr("Select or capture a photo first.");
-      return;
-    }
+    if (!photoFile) { setCaptureErr("Please choose or capture a photo first."); return; }
+    setSaving(true);
     try {
       const { blob, mimeType } = await compressPhoto(photoFile);
       const item: QueuedSighting = {
@@ -229,16 +288,19 @@ export default function App() {
       await refreshQueue();
       setPhotoFile(null);
       setPreviewUrl(null);
+      setPhotoMeta("");
       setNotes("");
       if (navigator.onLine) {
-        setCaptureMsg(`Saved (${Math.round(blob.size / 1024)} KB) — syncing to R2...`);
+        setCaptureMsg(`Compressed to ${Math.round(blob.size / 1024)} KB — uploading to R2...`);
         await syncAll();
-        setCaptureMsg("Sighting uploaded & queued for AI triage!");
+        setCaptureMsg("Uploaded! Worker is running EXIF strip & AI triage now.");
       } else {
-        setCaptureMsg("Saved offline! It will auto-sync when signal returns.");
+        setCaptureMsg("Saved offline — will auto-sync when signal returns.");
       }
     } catch (err) {
       setCaptureErr(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -254,301 +316,547 @@ export default function App() {
     await api.submitReview(id, body);
     const r = await api.reviewQueue();
     setReviewQueue(r.queue);
+    setReviewCount(r.queue.length);
   };
 
-  if (loadingAuth) return <div className="app-shell muted">Loading Green Mates Field...</div>;
+  if (loadingAuth) {
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }} className="muted">
+        Loading Green Mates Field...
+      </div>
+    );
+  }
 
   if (!user) {
     return (
-      <div className="app-shell" style={{ maxWidth: 420, marginTop: "8vh" }}>
-        <div className="card">
-          <div className="brand" style={{ marginBottom: 14 }}>
-            <img src="/icon.svg" alt="" />
-            <div>
-              <h1>Green Mates Field</h1>
-              <div className="sub">Offline-first PBR Sighting &amp; AI Triage</div>
+      <>
+        <div className="ambient-grid" />
+        <div className="auth-page">
+          <div className="auth-hero">
+            <span className="eyebrow">Tarakeshwar Green Mates · West Bengal</span>
+            <h1>Field biodiversity, captured offline &amp; verified by AI.</h1>
+            <p>
+              Document birds, butterflies, flora, and wildlife straight from low-signal treks. Photos strip EXIF
+              privately on Cloudflare R2, triage through our Zero-Trust AI Gateway, and compile directly into the
+              People&apos;s Biodiversity Register.
+            </p>
+            <div className="auth-pills">
+              <span className="auth-pill">Offline-first PWA</span>
+              <span className="auth-pill">AI Vision Triage</span>
+              <span className="auth-pill">Sensitive GPS Fuzzing</span>
+              <span className="auth-pill">PBR Exports</span>
             </div>
           </div>
-          <div className="chips" style={{ marginBottom: 14 }}>
-            <button type="button" className={`chip ${authMode === "login" ? "active" : ""}`} onClick={() => setAuthMode("login")}>Sign In</button>
-            <button type="button" className={`chip ${authMode === "register" ? "active" : ""}`} onClick={() => setAuthMode("register")}>Request Access</button>
-          </div>
-          <form onSubmit={handleAuth}>
-            {authMode === "register" && (
-              <div className="field">
-                <label>Display Name</label>
-                <input required value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Your full name" />
+
+          <div className="card" style={{ padding: 26 }}>
+            <div className="brand" style={{ marginBottom: 18 }}>
+              <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
+              <div>
+                <h1>Green Mates Field</h1>
+                <div className="sub">Contributor &amp; Reviewer Portal</div>
               </div>
-            )}
-            <div className="field">
-              <label>Email</label>
-              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@greenmates.org" />
             </div>
-            <div className="field">
-              <label>Password</label>
-              <input type="password" required minLength={authMode === "register" ? 8 : 1} value={password} onChange={(e) => setPassword(e.target.value)} />
+            <div className="chips" style={{ marginBottom: 16 }}>
+              <button type="button" className={`chip ${authMode === "login" ? "active" : ""}`} onClick={() => setAuthMode("login")}>Sign In</button>
+              <button type="button" className={`chip ${authMode === "register" ? "active" : ""}`} onClick={() => setAuthMode("register")}>Request Access</button>
             </div>
-            <button className="btn btn-primary" style={{ width: "100%" }} type="submit">
-              {authMode === "login" ? "Sign In" : "Request Account"}
-            </button>
-            {authErr && <div className="err">{authErr}</div>}
-            {authMsg && <div className="ok-msg">{authMsg}</div>}
-          </form>
+            <form onSubmit={handleAuth}>
+              {authMode === "register" && (
+                <div className="field">
+                  <label>Full Name</label>
+                  <input required value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Your name" />
+                </div>
+              )}
+              <div className="field">
+                <label>Email</label>
+                <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@greenmates.org" />
+              </div>
+              <div className="field">
+                <label>Password</label>
+                <input type="password" required minLength={authMode === "register" ? 8 : 1} value={password} onChange={(e) => setPassword(e.target.value)} />
+              </div>
+              <button className="btn btn-primary btn-lg" style={{ width: "100%", marginTop: 4 }} type="submit">
+                {authMode === "login" ? "Sign In" : "Request Account"}
+              </button>
+              {authErr && <div className="err">{authErr}</div>}
+              {authMsg && <div className="ok-msg">{authMsg}</div>}
+            </form>
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
   const canReview = user.role === "reviewer" || user.role === "coordinator";
   const isCoord = user.role === "coordinator";
+  const navItems: { id: Tab; label: string; icon: string; badge?: number }[] = [
+    { id: "capture", label: "Capture", icon: "camera" },
+    { id: "log", label: "My Log", icon: "log", badge: offlineQueue.length || undefined },
+    { id: "map", label: "Map", icon: "map" },
+    ...(canReview ? [{ id: "review" as Tab, label: "Review", icon: "review", badge: reviewCount || undefined }] : []),
+    { id: "pbr", label: "PBR", icon: "pbr" },
+    ...(isCoord ? [{ id: "users" as Tab, label: "Users", icon: "users" }] : []),
+  ];
+
+  const maxTaxonCount = Math.max(1, ...(pbr?.byTaxon.map((t) => t.count) || [1]));
+  const maxHabitatCount = Math.max(1, ...(pbr?.byHabitat.map((h) => h.count) || [1]));
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <img src="/icon.svg" alt="" />
-          <div>
-            <h1>Green Mates Field</h1>
-            <div className="sub">{user.displayName} · {user.role}</div>
+    <>
+      <div className="ambient-grid" />
+      <div className="app-shell">
+        <header className="topbar">
+          <div className="brand">
+            <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
+            <div>
+              <h1>Green Mates Field</h1>
+              <div className="sub">{user.displayName} · <span style={{ textTransform: "capitalize" }}>{user.role}</span></div>
+            </div>
           </div>
-        </div>
-        <div className="row">
-          <span className={online ? "badge b-ok" : "badge b-warn"}>{online ? "Online" : "Offline"}</span>
-          {offlineQueue.length > 0 && (
-            <button className="btn btn-warn btn-sm" onClick={() => void syncAll()} disabled={syncing || !online}>
-              {syncing ? "Syncing..." : `Sync (${offlineQueue.length})`}
-            </button>
-          )}
-          <button className="btn btn-sm" onClick={() => api.logout().then(() => setUser(null))}>Sign Out</button>
-        </div>
-      </header>
 
-      {tab === "capture" && (
-        <form className="card" onSubmit={handleSaveSighting}>
-          <h2>Capture Sighting</h2>
-          <div className="preview-box" onClick={() => fileInputRef.current?.click()}>
-            {previewUrl ? (
-              <img src={previewUrl} alt="Preview" />
-            ) : (
-              <div style={{ textAlign: "center", padding: 24 }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>Tap to take photo or pick from gallery</div>
-                <div className="muted">Auto-compressed on device (~300 KB) · Works offline</div>
-              </div>
-            )}
-          </div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            style={{ display: "none" }}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              setPhotoFile(f);
-              setPreviewUrl(URL.createObjectURL(f));
-              if (!gpsMsg) locate();
-            }}
-          />
-          <div className="grid-2">
-            <div className="field">
-              <label>Latitude</label>
-              <input value={lat} onChange={(e) => setLat(e.target.value)} required />
-            </div>
-            <div className="field">
-              <label>Longitude</label>
-              <input value={lng} onChange={(e) => setLng(e.target.value)} required />
-            </div>
-          </div>
-          <div className="row" style={{ marginBottom: 12 }}>
-            <button type="button" className="btn btn-sm" onClick={locate}>Refresh GPS</button>
-            <span className="muted">{gpsMsg || "Location rounded on public map for sensitive species."}</span>
-          </div>
-          <div className="field">
-            <label>Habitat</label>
-            <div className="chips">
-              {HABITATS.map((h) => (
-                <button type="button" key={h} className={`chip ${habitat === h ? "active" : ""}`} onClick={() => setHabitat(h)}>
-                  {h}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="field">
-            <label>Field Notes (optional)</label>
-            <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Behavior, flock size, perched on..." />
-          </div>
-          <button type="submit" className="btn btn-primary" style={{ width: "100%" }}>Save Sighting</button>
-          {captureErr && <div className="err">{captureErr}</div>}
-          {captureMsg && <div className="ok-msg">{captureMsg}</div>}
-        </form>
-      )}
-
-      {tab === "log" && (
-        <>
-          {offlineQueue.length > 0 && (
-            <div className="card">
-              <h2>Pending Offline Queue ({offlineQueue.length})</h2>
-              {offlineQueue.map((q) => (
-                <div key={q.clientUuid} className="sighting-row">
-                  <div style={{ flex: 1 }}>
-                    <strong>{q.habitat}</strong> · <span className="muted">{Math.round(q.photoBlob.size / 1024)} KB</span>
-                    <div className="muted">{q.lat.toFixed(4)}, {q.lng.toFixed(4)} {q.lastError ? `· ${q.lastError}` : ""}</div>
-                  </div>
-                  <span className="badge b-warn">Queued ({q.attempts})</span>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="card">
-            <h2>My Sightings</h2>
-            {!myList.length && <div className="muted">No synced sightings yet.</div>}
-            {myList.map((s) => (
-              <div key={String(s.id)} className="sighting-row">
-                {s.thumbUrl ? <img className="thumb" src={String(s.thumbUrl)} alt="" /> : <div className="thumb" />}
-                <div style={{ flex: 1 }}>
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <strong>{String(s.confirmed_common || s.ai_common || "Pending identification")}</strong>
-                    <span className={statusBadge(String(s.status))}>{String(s.status)}</span>
-                  </div>
-                  <div className="muted">
-                    <em>{String(s.confirmed_scientific || s.ai_scientific || "")}</em>
-                    {s.ai_confidence ? ` · AI ${(Number(s.ai_confidence) * 100).toFixed(0)}%` : ""}
-                  </div>
-                  <div className="muted">{String(s.habitat)} · {new Date(String(s.observed_at)).toLocaleString("en-IN")}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
-      {tab === "map" && (
-        <div className="card">
-          <h2>Verified Biodiversity Map</h2>
-          <div className="chips" style={{ marginBottom: 10 }}>
-            {TAXONS.map((t) => (
-              <button key={t} className={`chip ${mapTaxon === t ? "active" : ""}`} onClick={() => setMapTaxon(t)}>
-                {t}
+          <nav className="desktop-nav" aria-label="Primary">
+            {navItems.map((n) => (
+              <button key={n.id} className={tab === n.id ? "active" : ""} onClick={() => setTab(n.id)}>
+                <Icon name={n.icon} size={15} />
+                <span>{n.label}</span>
+                {n.badge ? <span className="nav-count">{n.badge}</span> : null}
               </button>
             ))}
-          </div>
-          <MapCanvas points={mapPoints} />
-          <div className="muted" style={{ marginTop: 8 }}>
-            Showing {mapPoints.length} verified sighting(s). Yellow pins denote sensitive species snapped to a ~1.6 km grid publicly.
-          </div>
-        </div>
-      )}
+          </nav>
 
-      {tab === "review" && canReview && (
-        <div className="card">
-          <h2>Human Review Queue ({reviewQueue.length})</h2>
-          {!reviewQueue.length && <div className="muted">Inbox clear — nothing pending review.</div>}
-          {reviewQueue.map((item) => {
-            const id = String(item.id);
-            const draft = overrideDraft[id] || { common: "", sci: "", taxon: String(item.ai_taxon || "bird") };
-            const traits = Array.isArray(item.ai_traits) ? (item.ai_traits as string[]) : [];
-            return (
-              <div key={id} className="card" style={{ background: "#091712" }}>
-                <div className="row" style={{ alignItems: "flex-start" }}>
-                  {Boolean(item.photoUrl) && <img className="thumb" style={{ width: 96, height: 96 }} src={String(item.photoUrl)} alt="" />}
-                  <div style={{ flex: 1 }}>
-                    <div className="row" style={{ justifyContent: "space-between" }}>
-                      <strong>{String(item.ai_common || "No AI ID")}</strong>
-                      <span className={statusBadge(String(item.status))}>{String(item.status)}</span>
+          <div className="header-right">
+            <span className="badge b-glass">
+              <span className={`status-dot ${online ? "" : "off"}`} />
+              {online ? "Online" : "Offline"}
+            </span>
+            {offlineQueue.length > 0 && (
+              <button className="btn btn-warn btn-sm" onClick={() => void syncAll()} disabled={syncing || !online}>
+                {syncing ? "Syncing..." : `Sync ${offlineQueue.length}`}
+              </button>
+            )}
+            <button className="btn btn-ghost btn-sm" onClick={() => api.logout().then(() => setUser(null))} title="Sign Out">
+              <Icon name="logout" size={14} />
+            </button>
+          </div>
+        </header>
+
+        {/* CAPTURE STUDIO */}
+        {tab === "capture" && (
+          <>
+            <div className="page-head">
+              <div>
+                <span className="eyebrow">Field Entry</span>
+                <h2>Capture Sighting</h2>
+                <p>Photos compress on-device, upload straight to Cloudflare R2, and queue for AI species triage.</p>
+              </div>
+              <button type="button" className="btn btn-sm" onClick={locate}>
+                <Icon name="pin" size={14} /> {gpsMsg || "Lock GPS"}
+              </button>
+            </div>
+
+            <form className="capture-grid" onSubmit={handleSaveSighting}>
+              <div>
+                <div className="dropzone" onClick={() => fileInputRef.current?.click()}>
+                  {previewUrl ? (
+                    <>
+                      <img src={previewUrl} alt="Sighting preview" />
+                      <div className="dropzone-overlay">
+                        <span className="badge b-glass">{photoMeta}</span>
+                        <span className="badge b-glass">Tap to replace</span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="dropzone-empty">
+                      <div className="dropzone-icon"><Icon name="camera" size={26} /></div>
+                      <div style={{ fontWeight: 600, fontSize: "1.02rem", marginBottom: 4 }}>Drop a photo or open camera</div>
+                      <div className="muted">Supports JPEG, PNG &amp; WebP · Auto-resized to ~1600px</div>
                     </div>
-                    <div className="muted">
-                      <em>{String(item.ai_scientific || "")}</em>
-                      {item.ai_confidence ? ` · ${(Number(item.ai_confidence) * 100).toFixed(0)}% confidence` : ""}
-                    </div>
-                    <div className="muted">{String(item.observer_name)} · {String(item.habitat)} · {Number(item.lat).toFixed(4)}, {Number(item.lng).toFixed(4)}</div>
-                    {traits.length > 0 && <div className="muted" style={{ marginTop: 4 }}>Traits: {traits.join(", ")}</div>}
+                  )}
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setPhotoFile(f);
+                    setPreviewUrl(URL.createObjectURL(f));
+                    setPhotoMeta(`${(f.size / (1024 * 1024)).toFixed(2)} MB raw`);
+                    if (!gpsMsg) locate();
+                  }}
+                />
+              </div>
+
+              <div className="card" style={{ marginBottom: 0 }}>
+                <div className="grid-2">
+                  <div className="field">
+                    <label>Latitude</label>
+                    <input className="mono" value={lat} onChange={(e) => setLat(e.target.value)} required />
+                  </div>
+                  <div className="field">
+                    <label>Longitude</label>
+                    <input className="mono" value={lng} onChange={(e) => setLng(e.target.value)} required />
                   </div>
                 </div>
-                <div className="grid-2" style={{ marginTop: 10 }}>
-                  <input placeholder="Override common name" value={draft.common} onChange={(e) => setOverrideDraft((p) => ({ ...p, [id]: { ...draft, common: e.target.value } }))} />
-                  <input placeholder="Override scientific name" value={draft.sci} onChange={(e) => setOverrideDraft((p) => ({ ...p, [id]: { ...draft, sci: e.target.value } }))} />
+                <div className="field">
+                  <label>Habitat Type</label>
+                  <div className="chips">
+                    {HABITATS.map((h) => (
+                      <button type="button" key={h} className={`chip ${habitat === h ? "active" : ""}`} onClick={() => setHabitat(h)}>
+                        {HABITAT_EMOJI[h]} {h}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="row" style={{ marginTop: 8 }}>
-                  {Boolean(item.ai_common) && <button className="btn btn-primary btn-sm" onClick={() => void handleReview(id, "confirm")}>Confirm AI</button>}
-                  <button className="btn btn-sm" onClick={() => void handleReview(id, "override")}>Save Override</button>
-                  <button className="btn btn-warn btn-sm" onClick={() => void handleReview(id, "needs_photo")}>Needs Photo</button>
-                  <button className="btn btn-bad btn-sm" onClick={() => void handleReview(id, "reject")}>Reject</button>
+                <div className="field">
+                  <label>Field Notes</label>
+                  <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Behavior, count, perched on bamboo, call heard..." />
+                </div>
+                <button type="submit" className="btn btn-primary btn-lg" style={{ width: "100%" }} disabled={saving}>
+                  <Icon name="spark" size={16} />
+                  {saving ? "Compressing & Uploading..." : "Save Sighting"}
+                </button>
+                {captureErr && <div className="err">{captureErr}</div>}
+                {captureMsg && <div className="ok-msg">{captureMsg}</div>}
+                <div className="faint" style={{ marginTop: 10 }}>
+                  Sensitive species coordinates are automatically snapped to a ~1.6 km grid on the public map.
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
+            </form>
+          </>
+        )}
 
-      {tab === "pbr" && (
-        <div className="card">
-          <h2>People's Biodiversity Register (PBR)</h2>
-          {pbr && (
-            <>
-              <div className="grid-kpi">
-                <div className="kpi"><div className="lbl">Verified</div><div className="val">{pbr.totals.verified}</div></div>
-                <div className="kpi"><div className="lbl">Unique Species</div><div className="val">{pbr.totals.unique_species}</div></div>
-                <div className="kpi"><div className="lbl">Pending Review</div><div className="val">{pbr.totals.pending_review}</div></div>
-                <div className="kpi"><div className="lbl">AI Calls / Cost</div><div className="val">{pbr.ai.calls}</div><div className="muted">${Number(pbr.ai.total_cost_usd).toFixed(4)}</div></div>
+        {/* MY LOG */}
+        {tab === "log" && (
+          <>
+            <div className="page-head">
+              <div>
+                <span className="eyebrow">Contributor Workspace</span>
+                <h2>My Sightings</h2>
+                <p>Track offline sync status, AI confidence scores, and verification outcomes.</p>
               </div>
-              <div className="row" style={{ marginBottom: 14 }}>
-                <a className="btn btn-primary btn-sm" href="/api/pbr/export?format=csv">Export CSV</a>
-                <a className="btn btn-sm" href="/api/pbr/export?format=json">Export JSON</a>
-              </div>
-              <div className="grid-2">
-                <div>
-                  <strong>By Taxon</strong>
-                  {pbr.byTaxon.map((t) => <div key={t.taxon_group} className="muted">{t.taxon_group}: {t.count}</div>)}
-                </div>
-                <div>
-                  <strong>By Habitat</strong>
-                  {pbr.byHabitat.map((h) => <div key={h.habitat} className="muted">{h.habitat}: {h.count}</div>)}
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-      )}
+              <button className="btn btn-primary" onClick={() => setTab("capture")}>
+                <Icon name="camera" size={15} /> New Sighting
+              </button>
+            </div>
 
-      {tab === "users" && isCoord && (
-        <div className="card">
-          <h2>Coordinator — Users &amp; Approvals</h2>
-          {users.map((u) => (
-            <div key={String(u.id)} className="sighting-row" style={{ alignItems: "center" }}>
-              <div style={{ flex: 1 }}>
-                <strong>{String(u.display_name)}</strong> <span className={u.approved ? "badge b-ok" : "badge b-warn"}>{u.approved ? "approved" : "pending"}</span>
-                <div className="muted">{String(u.email)} · {String(u.role)}</div>
+            <div className="grid-kpi">
+              <div className="kpi"><div className="lbl">Total Logged</div><div className="val">{logStats.total}</div><div className="sub">{offlineQueue.length} queued offline</div></div>
+              <div className="kpi"><div className="lbl">Verified (PBR)</div><div className="val" style={{ color: "var(--accent)" }}>{logStats.verified}</div><div className="sub">Published to register</div></div>
+              <div className="kpi"><div className="lbl">AI Suggested</div><div className="val" style={{ color: "var(--info)" }}>{logStats.suggested}</div><div className="sub">High confidence (&ge;85%)</div></div>
+              <div className="kpi"><div className="lbl">Needs Review</div><div className="val" style={{ color: "var(--warn)" }}>{logStats.review}</div><div className="sub">Awaiting reviewer</div></div>
+            </div>
+
+            {offlineQueue.length > 0 && (
+              <div className="card" style={{ borderColor: "rgba(251,191,36,0.35)" }}>
+                <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                  <strong>Pending Offline Queue ({offlineQueue.length})</strong>
+                  <button className="btn btn-warn btn-sm" onClick={() => void syncAll()} disabled={syncing || !online}>Retry Sync</button>
+                </div>
+                {offlineQueue.map((q) => (
+                  <div key={q.clientUuid} className="list-row">
+                    <div>
+                      <strong style={{ textTransform: "capitalize" }}>{HABITAT_EMOJI[q.habitat]} {q.habitat}</strong>
+                      <div className="muted">{Math.round(q.photoBlob.size / 1024)} KB · {q.lat.toFixed(4)}, {q.lng.toFixed(4)} {q.lastError ? `· ${q.lastError}` : ""}</div>
+                    </div>
+                    <span className="badge b-warn">Queued ({q.attempts})</span>
+                  </div>
+                ))}
               </div>
-              <div className="row">
-                {!u.approved && (
-                  <button className="btn btn-primary btn-sm" onClick={() => api.updateUser(String(u.id), { approved: true }).then(() => api.listUsers().then((r) => setUsers(r.users)))}>
-                    Approve
+            )}
+
+            <div className="toolbar">
+              <div className="chips">
+                {LOG_FILTERS.map((f) => (
+                  <button key={f} className={`chip ${logFilter === f ? "active" : ""}`} onClick={() => setLogFilter(f)}>
+                    {f === "all" ? "All" : statusMeta(f).label}
                   </button>
-                )}
-                <select
-                  style={{ width: "auto", padding: "5px 8px" }}
-                  value={String(u.role)}
-                  onChange={(e) => api.updateUser(String(u.id), { role: e.target.value }).then(() => api.listUsers().then((r) => setUsers(r.users)))}
-                >
-                  <option value="contributor">contributor</option>
-                  <option value="reviewer">reviewer</option>
-                  <option value="coordinator">coordinator</option>
-                </select>
+                ))}
+              </div>
+              <input className="search-input" placeholder="Search species or habitat..." value={logSearch} onChange={(e) => setLogSearch(e.target.value)} />
+            </div>
+
+            {!filteredLog.length ? (
+              <div className="empty-state">
+                <div className="dropzone-icon"><Icon name="camera" size={24} /></div>
+                <h3>{myList.length ? "No matches for your filter" : "Your field log is empty"}</h3>
+                <p>{myList.length ? "Try clearing your search or status filter." : "Snap your first bird, butterfly, or plant sighting to watch AI triage run live."}</p>
+                {!myList.length && <button className="btn btn-primary" onClick={() => setTab("capture")}>Capture First Sighting</button>}
+              </div>
+            ) : (
+              <div className="sightings-grid">
+                {filteredLog.map((s) => {
+                  const st = statusMeta(String(s.status));
+                  const pct = s.ai_confidence ? Math.round(Number(s.ai_confidence) * 100) : null;
+                  const title = String(s.confirmed_common || s.ai_common || "Pending identification");
+                  const sci = String(s.confirmed_scientific || s.ai_scientific || "");
+                  return (
+                    <article key={String(s.id)} className="s-card">
+                      <div className="s-card-media">
+                        {s.thumbUrl ? <img src={String(s.thumbUrl)} alt={title} /> : null}
+                        <div className="s-card-top">
+                          <span className={st.cls}>{st.label}</span>
+                          {pct !== null && <span className="badge b-glass mono">AI {pct}%</span>}
+                        </div>
+                      </div>
+                      <div className="s-card-body">
+                        <h3 className="s-card-title">{title}</h3>
+                        {sci && <div className="s-card-sci">{sci}</div>}
+                        {pct !== null && (
+                          <div className="conf-bar">
+                            <div className={confClass(pct)} style={{ width: `${pct}%` }} />
+                          </div>
+                        )}
+                        <div className="s-card-meta">
+                          <span style={{ textTransform: "capitalize" }}>{HABITAT_EMOJI[String(s.habitat)] || "📍"} {String(s.habitat)}</span>
+                          <span className="mono">{new Date(String(s.observed_at)).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* MAP */}
+        {tab === "map" && (
+          <>
+            <div className="page-head">
+              <div>
+                <span className="eyebrow">PostGIS Spatial Explorer</span>
+                <h2>Biodiversity Map</h2>
+                <p>Green pins show exact verified coordinates. Yellow pins indicate sensitive species snapped to a ~1.6 km grid publicly.</p>
+              </div>
+              <span className="badge b-ok">{mapPoints.length} verified</span>
+            </div>
+            <div className="chips" style={{ marginBottom: 12 }}>
+              {TAXONS.map((t) => (
+                <button key={t} className={`chip ${mapTaxon === t ? "active" : ""}`} onClick={() => setMapTaxon(t)}>{t}</button>
+              ))}
+            </div>
+            <div className="map-layout">
+              <MapCanvas points={mapPoints} />
+              <div className="card map-side" style={{ marginBottom: 0 }}>
+                <strong style={{ display: "block", marginBottom: 8 }}>Recent Pins</strong>
+                {!mapPoints.length && <div className="muted">Verify sightings in Review to populate the public map.</div>}
+                {mapPoints.slice(0, 20).map((p) => (
+                  <div key={p.id} className="map-item">
+                    {p.thumbUrl ? <img src={p.thumbUrl} alt="" /> : <div style={{ width: 44, height: 44, borderRadius: 9, background: "#071410" }} />}
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: "0.86rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.commonName}</div>
+                      <div className="faint" style={{ fontStyle: "italic" }}>{p.scientificName}</div>
+                      <div className="faint">{p.taxonGroup} {p.fuzzed ? "· approx." : ""}</div>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
-          ))}
-        </div>
-      )}
+          </>
+        )}
 
-      <nav className="nav-tabs">
-        <button className={tab === "capture" ? "active" : ""} onClick={() => setTab("capture")}>Capture</button>
-        <button className={tab === "log" ? "active" : ""} onClick={() => setTab("log")}>My Log{offlineQueue.length ? ` (${offlineQueue.length})` : ""}</button>
-        <button className={tab === "map" ? "active" : ""} onClick={() => setTab("map")}>Map</button>
-        {canReview && <button className={tab === "review" ? "active" : ""} onClick={() => setTab("review")}>Review</button>}
-        <button className={tab === "pbr" ? "active" : ""} onClick={() => setTab("pbr")}>PBR</button>
-        {isCoord && <button className={tab === "users" ? "active" : ""} onClick={() => setTab("users")}>Users</button>}
+        {/* REVIEW QUEUE */}
+        {tab === "review" && canReview && (
+          <>
+            <div className="page-head">
+              <div>
+                <span className="eyebrow">Human-in-the-Loop Verification</span>
+                <h2>Review Queue ({reviewQueue.length})</h2>
+                <p>Confirm AI identifications, override species details, or request a clearer photo before publishing to the PBR.</p>
+              </div>
+            </div>
+
+            {!reviewQueue.length ? (
+              <div className="empty-state">
+                <div className="dropzone-icon"><Icon name="check" size={24} /></div>
+                <h3>Inbox zero</h3>
+                <p>All sightings have been verified or triaged. New uploads will appear here automatically.</p>
+              </div>
+            ) : (
+              reviewQueue.map((item) => {
+                const id = String(item.id);
+                const st = statusMeta(String(item.status));
+                const draft = overrideDraft[id] || { common: "", sci: "", taxon: String(item.ai_taxon || "bird") };
+                const traits = Array.isArray(item.ai_traits) ? (item.ai_traits as string[]) : [];
+                const pct = item.ai_confidence ? Math.round(Number(item.ai_confidence) * 100) : null;
+                return (
+                  <article key={id} className="review-card">
+                    <div>
+                      {item.photoUrl ? (
+                        <img className="review-photo" src={String(item.photoUrl)} alt="" />
+                      ) : (
+                        <div className="review-photo" />
+                      )}
+                      <div className="faint mono" style={{ marginTop: 8 }}>
+                        {Number(item.lat).toFixed(4)}, {Number(item.lng).toFixed(4)}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+                        <div>
+                          <div style={{ fontSize: "1.2rem", fontWeight: 700, letterSpacing: "-0.02em" }}>
+                            {String(item.ai_common || "No AI Identification")}
+                          </div>
+                          <div className="muted">
+                            <em>{String(item.ai_scientific || "Manual ID needed")}</em>
+                            {item.ai_bn ? ` · ${String(item.ai_bn)}` : ""}
+                          </div>
+                        </div>
+                        <span className={st.cls}>{st.label}</span>
+                      </div>
+
+                      {pct !== null && (
+                        <div>
+                          <div className="row" style={{ justifyContent: "space-between", fontSize: "0.78rem" }}>
+                            <span className="muted">AI Confidence ({String(item.ai_taxon || "other")})</span>
+                            <span className="mono" style={{ color: pct >= 85 ? "var(--accent)" : "var(--warn)" }}>{pct}%</span>
+                          </div>
+                          <div className="conf-bar"><div className={confClass(pct)} style={{ width: `${pct}%` }} /></div>
+                        </div>
+                      )}
+
+                      <div className="row">
+                        <span className="badge">{HABITAT_EMOJI[String(item.habitat)] || "📍"} {String(item.habitat)}</span>
+                        <span className="badge">By {String(item.observer_name)}</span>
+                        {item.ai_status ? <span className="badge b-info">{String(item.ai_status)}</span> : null}
+                        {item.gateway_audit_hash ? <span className="badge mono" title={String(item.gateway_audit_hash)}>audit {String(item.gateway_audit_hash).slice(0, 8)}…</span> : null}
+                      </div>
+
+                      {traits.length > 0 && (
+                        <div className="chips">
+                          {traits.map((t) => <span key={t} className="badge">{t}</span>)}
+                        </div>
+                      )}
+
+                      <div className="grid-2" style={{ marginTop: 4 }}>
+                        <input placeholder="Override common name" value={draft.common} onChange={(e) => setOverrideDraft((p) => ({ ...p, [id]: { ...draft, common: e.target.value } }))} />
+                        <input placeholder="Override scientific name" value={draft.sci} onChange={(e) => setOverrideDraft((p) => ({ ...p, [id]: { ...draft, sci: e.target.value } }))} />
+                      </div>
+                      <div className="row">
+                        {Boolean(item.ai_common) && (
+                          <button className="btn btn-primary btn-sm" onClick={() => void handleReview(id, "confirm")}>
+                            <Icon name="check" size={14} /> Confirm AI
+                          </button>
+                        )}
+                        <button className="btn btn-sm" onClick={() => void handleReview(id, "override")}>Save Override</button>
+                        <button className="btn btn-warn btn-sm" onClick={() => void handleReview(id, "needs_photo")}>Needs Photo</button>
+                        <button className="btn btn-bad btn-sm" onClick={() => void handleReview(id, "reject")}>Reject</button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </>
+        )}
+
+        {/* PBR */}
+        {tab === "pbr" && (
+          <>
+            <div className="page-head">
+              <div>
+                <span className="eyebrow">People&apos;s Biodiversity Register</span>
+                <h2>Register Summary &amp; Exports</h2>
+                <p>Structured, verified biodiversity records ready for documentation and reporting.</p>
+              </div>
+              <div className="row no-print">
+                <a className="btn btn-primary btn-sm" href="/api/pbr/export?format=csv"><Icon name="download" size={14} /> CSV</a>
+                <a className="btn btn-sm" href="/api/pbr/export?format=json"><Icon name="download" size={14} /> JSON</a>
+                <button className="btn btn-sm" onClick={() => window.print()}>Print Report</button>
+              </div>
+            </div>
+
+            {pbr && (
+              <>
+                <div className="grid-kpi">
+                  <div className="kpi"><div className="lbl">Verified Sightings</div><div className="val" style={{ color: "var(--accent)" }}>{pbr.totals.verified}</div></div>
+                  <div className="kpi"><div className="lbl">Unique Species</div><div className="val">{pbr.totals.unique_species}</div></div>
+                  <div className="kpi"><div className="lbl">Pending Review</div><div className="val" style={{ color: "var(--warn)" }}>{pbr.totals.pending_review}</div></div>
+                  <div className="kpi"><div className="lbl">AI Calls / Spend</div><div className="val">{pbr.ai.calls}</div><div className="sub mono">${Number(pbr.ai.total_cost_usd).toFixed(5)} · avg {pbr.ai.avg_latency_ms}ms</div></div>
+                </div>
+
+                <div className="grid-2">
+                  <div className="card">
+                    <h2 style={{ margin: "0 0 14px", fontSize: "1rem" }}>Distribution by Taxon</h2>
+                    {!pbr.byTaxon.length && <div className="muted">Verify sightings to populate taxon breakdown.</div>}
+                    {pbr.byTaxon.map((t) => (
+                      <div key={t.taxon_group} className="bar-row">
+                        <div className="bar-head"><span>{t.taxon_group}</span><span className="mono">{t.count}</span></div>
+                        <div className="bar-track"><div className="bar-fill" style={{ width: `${(t.count / maxTaxonCount) * 100}%` }} /></div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="card">
+                    <h2 style={{ margin: "0 0 14px", fontSize: "1rem" }}>Distribution by Habitat</h2>
+                    {!pbr.byHabitat.length && <div className="muted">Verify sightings to populate habitat breakdown.</div>}
+                    {pbr.byHabitat.map((h) => (
+                      <div key={h.habitat} className="bar-row">
+                        <div className="bar-head"><span>{HABITAT_EMOJI[h.habitat] || "📍"} {h.habitat}</span><span className="mono">{h.count}</span></div>
+                        <div className="bar-track"><div className="bar-fill alt" style={{ width: `${(h.count / maxHabitatCount) * 100}%` }} /></div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {/* USERS */}
+        {tab === "users" && isCoord && (
+          <>
+            <div className="page-head">
+              <div>
+                <span className="eyebrow">Coordinator Controls</span>
+                <h2>Members &amp; Approvals</h2>
+                <p>Approve volunteer accounts and assign reviewer or coordinator permissions.</p>
+              </div>
+            </div>
+            <div className="card">
+              {users.map((u) => (
+                <div key={String(u.id)} className="list-row">
+                  <div>
+                    <div className="row">
+                      <strong>{String(u.display_name)}</strong>
+                      <span className={u.approved ? "badge b-ok" : "badge b-warn"}>{u.approved ? "approved" : "pending"}</span>
+                    </div>
+                    <div className="muted">{String(u.email)}</div>
+                  </div>
+                  <div className="row">
+                    {!u.approved && (
+                      <button className="btn btn-primary btn-sm" onClick={() => api.updateUser(String(u.id), { approved: true }).then(() => api.listUsers().then((r) => setUsers(r.users)))}>
+                        Approve
+                      </button>
+                    )}
+                    <select
+                      style={{ width: "auto", padding: "6px 10px" }}
+                      value={String(u.role)}
+                      onChange={(e) => api.updateUser(String(u.id), { role: e.target.value }).then(() => api.listUsers().then((r) => setUsers(r.users)))}
+                    >
+                      <option value="contributor">contributor</option>
+                      <option value="reviewer">reviewer</option>
+                      <option value="coordinator">coordinator</option>
+                    </select>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+
+      <nav className="mobile-nav" aria-label="Mobile Navigation">
+        {navItems.map((n) => (
+          <button key={n.id} className={tab === n.id ? "active" : ""} onClick={() => setTab(n.id)}>
+            <Icon name={n.icon} size={18} />
+            <span>{n.label}</span>
+          </button>
+        ))}
       </nav>
-    </div>
+    </>
   );
 }
