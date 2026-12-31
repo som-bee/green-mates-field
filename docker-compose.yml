@@ -1,6 +1,6 @@
 services:
   postgis:
-    image: postgis/postgis:16-3.4-alpine
+    image: imresamu/postgis:16-3.4-alpine
     container_name: gmf-postgis
     restart: unless-stopped
     environment:
@@ -42,6 +42,8 @@ services:
       postgis:
         condition: service_healthy
     command: ["node", "apps/api/dist/workerMain.js"]
+    healthcheck:
+      disable: true
     env_file:
       - .env
     environment:

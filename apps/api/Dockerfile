@@ -25,7 +25,7 @@ COPY apps/web/package.json apps/web/package.json
 RUN npm ci --omit=dev -w apps/api
 COPY --from=api-builder /app/apps/api/dist ./apps/api/dist
 COPY --from=web-builder /app/apps/web/dist ./apps/web/dist
-RUN mkdir -p /app/media && chown -R node:node /app
+RUN mkdir -p /app/media && chown node:node /app/media
 USER node
 EXPOSE 8095
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
