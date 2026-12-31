@@ -105,16 +105,17 @@ function confClass(pct: number) {
   return "conf-fill low";
 }
 
-function MapCanvas({ points }: { points: MapPoint[] }) {
+function MapCanvas({ points, focusId }: { points: MapPoint[]; focusId?: string | null }) {
   const elRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const markersRef = useRef<Map<string, L.CircleMarker>>(new Map());
 
   useEffect(() => {
     if (!elRef.current || mapRef.current) return;
     const map = L.map(elRef.current).setView([22.885, 88.015], 12);
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19,
     }).addTo(map);
     layerRef.current = L.layerGroup().addTo(map);
@@ -129,12 +130,13 @@ function MapCanvas({ points }: { points: MapPoint[] }) {
     const group = layerRef.current;
     if (!group) return;
     group.clearLayers();
+    markersRef.current.clear();
     for (const p of points) {
       const marker = L.circleMarker([p.lat, p.lng], {
         radius: 9,
         color: p.fuzzed ? "#fbbf24" : "#34d399",
         fillColor: p.fuzzed ? "#fbbf24" : "#34d399",
-        fillOpacity: 0.65,
+        fillOpacity: 0.72,
         weight: 2,
       });
       marker.bindPopup(
@@ -143,6 +145,7 @@ function MapCanvas({ points }: { points: MapPoint[] }) {
           `<br/><small style="opacity:.7">${p.taxonGroup} · ${p.habitat}${p.fuzzed ? " · approx. area" : ""}</small></div>`
       );
       marker.addTo(group);
+      markersRef.current.set(p.id, marker);
     }
     if (points.length > 0 && mapRef.current) {
       const bounds = L.latLngBounds(points.map((p) => [p.lat, p.lng] as [number, number]));
@@ -150,7 +153,15 @@ function MapCanvas({ points }: { points: MapPoint[] }) {
     }
   }, [points]);
 
-  return <div ref={elRef} className="map-box" />;
+  useEffect(() => {
+    if (!focusId || !mapRef.current) return;
+    const m = markersRef.current.get(focusId);
+    if (!m) return;
+    mapRef.current.setView(m.getLatLng(), Math.max(mapRef.current.getZoom(), 14), { animate: true });
+    m.openPopup();
+  }, [focusId]);
+
+  return <div ref={elRef} className="map-box dark-tiles" />;
 }
 
 export default function App() {
@@ -187,6 +198,7 @@ export default function App() {
   const [logSearch, setLogSearch] = useState("");
   const [mapPoints, setMapPoints] = useState<MapPoint[]>([]);
   const [mapTaxon, setMapTaxon] = useState("all");
+  const [focusPinId, setFocusPinId] = useState<string | null>(null);
   const [reviewQueue, setReviewQueue] = useState<Record<string, unknown>[]>([]);
   const [overrideDraft, setOverrideDraft] = useState<Record<string, { common: string; sci: string; taxon: string }>>({});
   const [pbr, setPbr] = useState<Awaited<ReturnType<typeof api.pbrSummary>> | null>(null);
@@ -833,19 +845,24 @@ export default function App() {
               ))}
             </div>
             <div className="map-layout">
-              <MapCanvas points={mapPoints} />
+              <MapCanvas points={mapPoints} focusId={focusPinId} />
               <div className="card map-side" style={{ marginBottom: 0 }}>
                 <strong style={{ display: "block", marginBottom: 8 }}>Recent Pins</strong>
                 {!mapPoints.length && <div className="muted">Verify sightings in Review to populate the public map.</div>}
                 {mapPoints.slice(0, 20).map((p) => (
-                  <div key={p.id} className="map-item">
+                  <button
+                    type="button"
+                    key={p.id}
+                    className={`map-item ${focusPinId === p.id ? "active" : ""}`}
+                    onClick={() => setFocusPinId(p.id)}
+                  >
                     {p.thumbUrl ? <img src={p.thumbUrl} alt="" /> : <div style={{ width: 44, height: 44, borderRadius: 9, background: "#071410" }} />}
-                    <div style={{ minWidth: 0 }}>
+                    <div style={{ minWidth: 0, textAlign: "left" }}>
                       <div style={{ fontWeight: 600, fontSize: "0.86rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.commonName}</div>
                       <div className="faint" style={{ fontStyle: "italic" }}>{p.scientificName}</div>
                       <div className="faint">{p.taxonGroup} {p.fuzzed ? "· approx." : ""}</div>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
