@@ -34,6 +34,9 @@
 html, body {
   min-height: 100%;
 }
+@media (min-width: 820px) {
+  html { scrollbar-gutter: stable; }
+}
 body {
   margin: 0;
   font-family: var(--font);
@@ -204,17 +207,20 @@ header.topbar {
 }
 
 @media (min-width: 820px) {
-  .desktop-nav { display: flex; }
+  .desktop-nav { display: flex; justify-self: center; }
   .mobile-nav { display: none; }
   .net-label { display: inline; }
+  .net-pill { min-width: 72px; }
   .app-shell { padding: 18px 24px 56px; }
   header.topbar {
     top: 12px; margin: 0 0 22px; padding: 10px 14px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center;
     border-radius: 16px; border: 1px solid var(--border-strong);
     background: rgba(8, 20, 16, 0.78);
     box-shadow: 0 12px 32px -18px rgba(0, 0, 0, 0.75);
   }
-  .brand { flex: 0 1 auto; }
+  .brand { justify-self: start; flex: none; }
+  .header-right { justify-self: end; }
   .brand-mark { width: 36px; height: 36px; border-radius: 11px; }
   .brand-mark img { width: 24px; height: 24px; }
   .brand h1 { font-size: 1rem; }
