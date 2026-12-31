@@ -210,7 +210,10 @@ export default function App() {
 
   const tabRef = useRef<Tab>(tab);
   const mapTaxonRef = useRef(mapTaxon);
-  useEffect(() => { tabRef.current = tab; }, [tab]);
+  useEffect(() => {
+    tabRef.current = tab;
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  }, [tab]);
   useEffect(() => { mapTaxonRef.current = mapTaxon; }, [mapTaxon]);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
