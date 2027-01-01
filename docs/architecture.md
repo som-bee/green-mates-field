@@ -14,7 +14,7 @@ flowchart LR
   end
 
   subgraph Edge["Cloudflare Edge"]
-    CF["Cloudflare Tunnel<br/>(field.greenmates.org)"]
+    CF["Cloudflare Tunnel<br/>(aranya.greenmates.org)"]
     R2["Cloudflare R2 Bucket<br/>(raw -> display/thumb/ai + DB backups)"]
   end
 

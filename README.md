@@ -7,7 +7,7 @@ An offline-first mobile Progressive Web App built for **Tarakeshwar Green Mates*
 ```mermaid
 flowchart LR
   PWA["Mobile PWA<br/>(React 19 + EXIF + IndexedDB v2 + Leaflet)"] -->|"Presigned PUT (direct)"| R2["Cloudflare R2<br/>(raw -> sanitized WebP + DB backups)"]
-  PWA <-->|"HTTPS REST + SSE (field.greenmates.org)"| API["gmf-api (Fastify)"]
+  PWA <-->|"HTTPS REST + SSE (aranya.greenmates.org)"| API["gmf-api (Fastify)"]
   API <-->|"TLS verify-full"| PG["Aiven PostgreSQL 18.7<br/>+ PostGIS 3.6.4"]
   Worker["gmf-worker (sharp + dHash + AI)"] <--> PG
   Worker <--> R2
@@ -36,13 +36,13 @@ npm run build
 npm test   # 5/5 core tests (scrypt auth, cookies, GPS fuzz, CSV safety, dHash)
 ```
 
-## Production Deployment (`raspi1` + `field.greenmates.org`)
+## Production Deployment (`raspi1` + `aranya.greenmates.org`)
 
-1. Create a **Cloudflare R2** bucket (`green-mates-field`) + scoped S3 token, with CORS allowing `PUT`/`GET` from `https://field.greenmates.org`.
+1. Create a **Cloudflare R2** bucket (`green-mates-field`) + scoped S3 token, with CORS allowing `PUT`/`GET` from `https://aranya.greenmates.org` (and optional alias `https://field.greenmates.org`).
 2. Provision **PostgreSQL + PostGIS** (e.g., Aiven `free-1-1gb`) and mount its CA cert as `DB_SSL_CA_PATH`.
 3. Mint a scoped Ed25519 agent token on **`https://ai.sombee.dev`** for `green-mates-vision` (`models: ["gemini-2.5-flash", "gemini-3-flash-preview"]`, `tools: []`, `piiMode: "redact"`).
 4. Set `.env` on `raspi1` (`DATABASE_URL`, `DB_SSL_CA_PATH`, `SESSION_SECRET`, `R2_*`, `AI_GATEWAY_AGENT_TOKEN`, `AI_VISION_MODEL`, `BOOTSTRAP_COORDINATOR_EMAIL`) and run `docker compose up -d --build`.
-5. Route `field.greenmates.org` -> `http://127.0.0.1:8095` via Cloudflare Tunnel.
+5. Route `aranya.greenmates.org` -> `http://127.0.0.1:8095` via Cloudflare Tunnel.
 
 ## Documentation & ADRs
 - [Architecture, Flows & Components](docs/architecture.md)
