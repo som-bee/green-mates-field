@@ -183,7 +183,7 @@ export function LogView({
             className={`chip chip-subtle ${taxonFilter === t ? "active" : ""}`}
             onClick={() => setTaxonFilter(t)}
           >
-            {t === "all" ? "All taxa" : t}
+            {t === "all" ? "All Taxa" : t}
           </button>
         ))}
       </div>
@@ -271,7 +271,7 @@ export function LogView({
                   )}
                   {pct !== null && (
                     <div className="conf-track">
-                      <div className={confTone(pct)} style={{ width: `${pct}%` }} />
+                      <div className={s.status === "VERIFIED" ? "conf-fill" : confTone(pct)} style={{ width: `${pct}%` }} />
                     </div>
                   )}
                   <div className="specimen-meta">

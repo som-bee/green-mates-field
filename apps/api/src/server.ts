@@ -932,6 +932,14 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
       ? candidate
       : path.join(WEB_DIST_DIR, "index.html");
     const ext = path.extname(fileToSend);
+    const relServed = path.relative(WEB_DIST_DIR, fileToSend).replace(/\\/g, "/");
+    if (relServed === "sw.js" || relServed === "index.html" || relServed === "manifest.json") {
+      reply.header("Cache-Control", "no-store, no-cache, must-revalidate");
+    } else if (relServed.startsWith("assets/")) {
+      reply.header("Cache-Control", "public, max-age=31536000, immutable");
+    } else {
+      reply.header("Cache-Control", "public, max-age=3600");
+    }
     reply.header("Content-Type", MIME_TYPES[ext] ?? "application/octet-stream").send(fs.readFileSync(fileToSend));
   });
 

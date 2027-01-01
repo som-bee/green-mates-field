@@ -512,7 +512,7 @@ export default function App() {
 
   return (
     <>
-      <div className={`app-shell ${tab === "map" ? "shell-map" : ""}`}>
+      <div className="app-shell">
         <header className="topbar">
           <div className="brand">
             <span className="brand-mark"><AranyaMark size={34} /></span>

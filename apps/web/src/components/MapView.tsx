@@ -9,7 +9,7 @@ function popupHtml(p: MapPoint): string {
     `<div style="min-width:176px">` +
     `<strong style="font-size:0.95rem">${p.commonName}</strong>` +
     `<br/><em style="opacity:.82;font-family:'Fraunces',serif">${p.scientificName}</em>` +
-    (p.localNameBn ? `<br/><span style="opacity:.86;font-family:'Noto Sans Bengali',sans-serif">${p.localNameBn}</span>` : "") +
+    (p.localNameBn ? `<br/><span style="opacity:.86;font-family:'Tiro Bangla','Noto Sans Bengali',serif">${p.localNameBn}</span>` : "") +
     `<br/><small style="opacity:.68;text-transform:capitalize">${p.taxonGroup} · ${p.habitat}${p.fuzzed ? " · approx. 1.6 km" : ""}</small>` +
     `</div>`
   );
@@ -54,13 +54,15 @@ export function MapView({ theme, points, taxon, setTaxon }: MapViewProps) {
     const avgLng = items.reduce((s, p) => s + p.lng, 0) / items.length;
     const centerPx = map.latLngToLayerPoint([avgLat, avgLng]);
     const radius = Math.min(130, Math.max(58, 26 + items.length * 10));
+    const accentHex = theme === "light" ? "#21573f" : "#78b896";
+    const warnHex = theme === "light" ? "#9a6420" : "#d8a15d";
 
     items.forEach((p, idx) => {
       const angle = (2 * Math.PI * idx) / items.length - Math.PI / 2;
       const targetPx = L.point(centerPx.x + radius * Math.cos(angle), centerPx.y + radius * Math.sin(angle));
       const targetLatLng = map.layerPointToLatLng(targetPx);
       L.polyline([[avgLat, avgLng], targetLatLng], {
-        color: p.fuzzed ? "#d8a15d" : "#78b896",
+        color: p.fuzzed ? warnHex : accentHex,
         weight: 1.6,
         opacity: 0.72,
         dashArray: "4 4",
@@ -69,7 +71,7 @@ export function MapView({ theme, points, taxon, setTaxon }: MapViewProps) {
       m.addTo(sp);
       markersRef.current.set(p.id, m);
     });
-  }, []);
+  }, [theme]);
 
   useEffect(() => {
     if (!elRef.current || mapRef.current) return;
@@ -115,14 +117,18 @@ export function MapView({ theme, points, taxon, setTaxon }: MapViewProps) {
       else clusters.push({ key: p.id, px, items: [p] });
     }
 
+    const accentHex = theme === "light" ? "#21573f" : "#78b896";
+    const warnHex = theme === "light" ? "#9a6420" : "#d8a15d";
+    const ringHex = theme === "light" ? "#fbf9f4" : "#0b110f";
+
     for (const c of clusters) {
       if (c.items.length === 1) {
         const p = c.items[0];
         const marker = L.circleMarker([p.lat, p.lng], {
           radius: 9,
-          color: p.fuzzed ? "#d8a15d" : "#78b896",
-          fillColor: p.fuzzed ? "#d8a15d" : "#78b896",
-          fillOpacity: 0.85,
+          color: ringHex,
+          fillColor: p.fuzzed ? warnHex : accentHex,
+          fillOpacity: 0.92,
           weight: 2,
         }).bindPopup(popupHtml(p));
         marker.addTo(group);
@@ -154,7 +160,7 @@ export function MapView({ theme, points, taxon, setTaxon }: MapViewProps) {
         for (const p of c.items) markersRef.current.set(p.id, cm);
       }
     }
-  }, [spiderfyGroup]);
+  }, [spiderfyGroup, theme]);
 
   renderClustersRef.current = renderClusters;
 
@@ -185,40 +191,45 @@ export function MapView({ theme, points, taxon, setTaxon }: MapViewProps) {
 
   return (
     <section className="view">
+      <div className="page-head">
+        <div>
+          <span className="eyebrow">Verified Atlas</span>
+          <h2>Species Map</h2>
+          <p className="desktop-only-copy">
+            Green pins mark exact coordinates; ochre pins snap sensitive species to a ~1.6 km grid.
+          </p>
+        </div>
+        <div className="row" style={{ gap: 8 }}>
+          <span className="pill pill-ok mono">{points.length} verified</span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setDrawerOpen((v) => !v)}
+            aria-expanded={drawerOpen}
+          >
+            <Icon name="layers" size={14} /> {drawerOpen ? "Hide Pins" : "Show Pins"}
+          </button>
+        </div>
+      </div>
+
+      <div className="chip-rail" style={{ marginBottom: 12 }}>
+        {TAXONS.map((t) => (
+          <button key={t} className={`chip ${taxon === t ? "active" : ""}`} onClick={() => setTaxon(t)}>
+            {t === "all" ? "All Taxa" : t}
+          </button>
+        ))}
+      </div>
+
       <div className="map-explorer">
         <div ref={elRef} className={`map-stage ${theme === "dark" ? "tiles-dark" : "tiles-paper"}`} />
 
-        {/* Floating top filter rail */}
-        <div className="map-overlay-top">
-          <div className="map-filter-card">
-            <div className="chip-rail map-rail">
-              {TAXONS.map((t) => (
-                <button key={t} className={`chip ${taxon === t ? "active" : ""}`} onClick={() => setTaxon(t)}>
-                  {t === "all" ? "All taxa" : t}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="map-top-right">
-            <span className="pill pill-overlay pill-ok mono">{points.length} verified</span>
-            <button
-              type="button"
-              className="btn btn-sm btn-overlay"
-              onClick={() => setDrawerOpen((v) => !v)}
-              aria-expanded={drawerOpen}
-            >
-              <Icon name="layers" size={14} /> {drawerOpen ? "Hide pins" : "Pins"}
-            </button>
-          </div>
-        </div>
-
-        {/* Floating legend */}
+        {/* Theme-aware floating legend */}
         <div className="map-legend mono">
           <span><i className="leg-dot" /> Exact</span>
           <span><i className="leg-dot warn" /> Fuzzed (~1.6 km)</span>
         </div>
 
-        {/* Floating collapsible pins drawer */}
+        {/* Theme-aware collapsible pins drawer */}
         {drawerOpen && (
           <aside className="map-drawer">
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>

@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
   subgraph Client["Mobile & Desktop PWA (React 19 + Vite 6)"]
-    UI["App Shell (sw.js v19)"]
+    UI["App Shell (sw.js v20)"]
     EXIF["On-Device EXIF Reader<br/>(GPS + DateTimeOriginal)"]
     IDB["IndexedDB v2<br/>(Capture Queue + Species Guide)"]
     MAP["Leaflet OSM Map<br/>(Clustering + Spiderfy)"]
@@ -60,7 +60,7 @@ flowchart LR
 | [apps/web/src/db.ts](../apps/web/src/db.ts) | `IndexedDB` v2 wrapper (`gm-field-offline`): `queue` store for pending offline sightings and `species` store for offline English/Bengali/scientific lookup & autocomplete. |
 | [apps/web/src/Lightbox.tsx](../apps/web/src/Lightbox.tsx) | Touch-friendly fullscreen viewer with 2-finger pinch zoom, double-tap (`1x <-> 2.5x`), mouse wheel (`1x-5x`), drag pan, and keyboard shortcuts (`+`, `-`, `0`, `Esc`). |
 | [apps/web/src/api.ts](../apps/web/src/api.ts) | Typed API client + 2-step presigned R2 upload (`syncSighting`). Attaches `Content-Type: application/json` only when a request body is present (Fastify 5 safe for `DELETE` and bodyless `POST`s). |
-| [apps/web/public/sw.js](../apps/web/public/sw.js) | Service worker (`gm-field-shell-v19`): cache-first for immutable hashed `/assets/*`, network-first with shell fallback for HTML, bypasses `/api/` and `/healthz`. |
+| [apps/web/public/sw.js](../apps/web/public/sw.js) | Service worker (`gm-field-shell-v20`): cache-first for immutable hashed `/assets/*`, network-first with shell fallback for HTML, bypasses `/api/` and `/healthz`. |
 
 ### Backend & Worker (`apps/api`)
 | File | Responsibility |
