@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@green-mates/design-system": "https://codeload.github.com/som-bee/green-mates-design/tar.gz/refs/tags/v1.0.0",
     "leaflet": "^1.9.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

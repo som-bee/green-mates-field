@@ -1,3 +1,5 @@
+import "@green-mates/design-system/tokens.css";
+import "@green-mates/design-system/components.css";
 import "leaflet/dist/leaflet.css";
 import React from "react";
 import { createRoot } from "react-dom/client";

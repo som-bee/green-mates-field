@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
   subgraph Client["Mobile & Desktop PWA (React 19 + Vite 6)"]
-    UI["App Shell (sw.js v20)"]
+    UI["App Shell (sw.js v21)"]
     EXIF["On-Device EXIF Reader<br/>(GPS + DateTimeOriginal)"]
     IDB["IndexedDB v2<br/>(Capture Queue + Species Guide)"]
     MAP["Leaflet OSM Map<br/>(Clustering + Spiderfy)"]
@@ -54,13 +54,13 @@ flowchart LR
 | [apps/web/src/types.ts](../apps/web/src/types.ts) | Shared frontend constants, view/entity interfaces, status & confidence helpers, and short date formatting. |
 | [apps/web/src/icons.tsx](../apps/web/src/icons.tsx) | Uniform `1.75px` line icon set and `HabitatIcon` components (zero OS emoji chrome). |
 | [apps/web/src/components/](../apps/web/src/components/) | Modular views & overlays: `AuthView`, `CaptureView`, `LogView` (skeletons + grid/list density toggle), `MapView` (full-bleed floating filters/drawer + dual-theme OSM tiles + clustering/spiderfy), `ReviewView` (calm triage cards + collapsible Override drawer), `PbrView` (eval dashboard + exports), `UsersView`, and `Overlays` (`SightingDetailSheet`, `SpeciesGuideSheet`). |
-| [apps/web/src/index.css](../apps/web/src/index.css) | Dual-theme design system (`Fraunces` + `Instrument Sans` + `Noto Sans Bengali` + `JetBrains Mono`), hairline specimen plates, desktop scrollbar-gutter lock, and mobile-safe scroll ergonomics. |
+| [apps/web/src/index.css](../apps/web/src/index.css) | App-specific layout/map/triage rules layered atop **`@green-mates/design-system`** (`v1.0.0` — Field Archive Dark + Herbarium Light tokens, `Fraunces` + `Tiro Bangla` + `Instrument Sans` + `JetBrains Mono`, and shared UI primitives). |
 | [apps/web/src/exif.ts](../apps/web/src/exif.ts) | Zero-dependency JPEG APP1/TIFF parser reading `GPSLatitude`/`GPSLongitude` and `DateTimeOriginal` on-device *before* Canvas compression strips EXIF. |
 | [apps/web/src/compress.ts](../apps/web/src/compress.ts) | Client-side Canvas resize/compress (`~1600px` WebP/JPEG) to minimize trek bandwidth and R2 storage. |
 | [apps/web/src/db.ts](../apps/web/src/db.ts) | `IndexedDB` v2 wrapper (`gm-field-offline`): `queue` store for pending offline sightings and `species` store for offline English/Bengali/scientific lookup & autocomplete. |
 | [apps/web/src/Lightbox.tsx](../apps/web/src/Lightbox.tsx) | Touch-friendly fullscreen viewer with 2-finger pinch zoom, double-tap (`1x <-> 2.5x`), mouse wheel (`1x-5x`), drag pan, and keyboard shortcuts (`+`, `-`, `0`, `Esc`). |
 | [apps/web/src/api.ts](../apps/web/src/api.ts) | Typed API client + 2-step presigned R2 upload (`syncSighting`). Attaches `Content-Type: application/json` only when a request body is present (Fastify 5 safe for `DELETE` and bodyless `POST`s). |
-| [apps/web/public/sw.js](../apps/web/public/sw.js) | Service worker (`gm-field-shell-v20`): cache-first for immutable hashed `/assets/*`, network-first with shell fallback for HTML, bypasses `/api/` and `/healthz`. |
+| [apps/web/public/sw.js](../apps/web/public/sw.js) | Service worker (`gm-field-shell-v21`): cache-first for immutable hashed `/assets/*`, network-first with shell fallback for HTML, bypasses `/api/` and `/healthz`. |
 
 ### Backend & Worker (`apps/api`)
 | File | Responsibility |
