@@ -1,11 +1,11 @@
 {
   "name": "Aranya — by Green Mates",
   "short_name": "Aranya",
-  "description": "Offline-first wildlife & flora sighting logger for Tarakeshwar Green Mates.",
+  "description": "Offline-first biodiversity field journal & People's Biodiversity Register for Tarakeshwar Green Mates.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#07130f",
-  "theme_color": "#07130f",
+  "background_color": "#0b110f",
+  "theme_color": "#0b110f",
   "icons": [
     {
       "src": "/icon.svg",
