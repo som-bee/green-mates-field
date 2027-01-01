@@ -507,7 +507,7 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
        LIMIT 100`
     );
 
-    // Fetch existing dHashes across all sightings to flag near-duplicate re-uploads (Hamming <= 8 of 64 bits).
+    // Fetch existing dHashes across all sightings to flag near-duplicate re-uploads (Hamming <= 12 of 64 bits).
     const hashRes = await pool.query<{
       sighting_id: string;
       dhash: string;
@@ -539,7 +539,7 @@ export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: Api
                 commonName: other.common_name || "Unknown",
                 distance: hammingDistanceHex(myHash, other.dhash),
               }))
-              .filter((d) => d.distance <= 8)
+              .filter((d) => d.distance <= 12)
               .sort((a, b) => a.distance - b.distance)
               .slice(0, 3)
           : [];
