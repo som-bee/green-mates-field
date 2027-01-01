@@ -715,7 +715,7 @@ export default function App() {
   if (loadingAuth) {
     return (
       <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }} className="muted">
-        Loading Green Mates Field...
+        Loading Aranya...
       </div>
     );
   }
@@ -745,8 +745,8 @@ export default function App() {
             <div className="brand" style={{ marginBottom: 18 }}>
               <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
               <div>
-                <h1>Green Mates Field</h1>
-                <div className="sub">Contributor &amp; Reviewer Portal</div>
+                <h1>Aranya</h1>
+                <div className="sub">by Tarakeshwar Green Mates</div>
               </div>
             </div>
             <div className="chips" style={{ marginBottom: 16 }}>
@@ -802,7 +802,7 @@ export default function App() {
           <div className="brand">
             <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
             <div className="brand-text">
-              <h1>Green Mates Field</h1>
+              <h1>Aranya</h1>
               <div className="sub">{user.displayName} · <span style={{ textTransform: "capitalize" }}>{user.role}</span></div>
             </div>
           </div>

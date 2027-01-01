@@ -1,4 +1,4 @@
-# Green Mates Field — Offline-First Biodiversity & PBR PWA
+# Aranya — Offline-First Biodiversity & PBR PWA (`green-mates-field`)
 
 An offline-first mobile Progressive Web App built for **Tarakeshwar Green Mates** (West Bengal, India) to capture wildlife and flora sightings on low-signal treks, upload sanitized images directly to **Cloudflare R2**, triage species via our live **`https://ai.sombee.dev`** Zero-Trust AI Agent Gateway, route low-confidence or sensitive records to human reviewers, and export structured **People's Biodiversity Register (PBR)** datasets.
 

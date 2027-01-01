@@ -1,4 +1,4 @@
-# Architecture, Flows & Components
+# Aranya (`green-mates-field`) — Architecture, Flows & Components
 
 `green-mates-field` is an **offline-first Progressive Web App (PWA)** backed by a **Fastify API + PostGIS worker** running on modest ARM hardware (`raspi1`), with **Cloudflare R2** for media storage, **managed Aiven PostgreSQL 18.7 + PostGIS 3.6.4** for durable state, and **`https://ai.sombee.dev`** (scoped Ed25519 AI Agent Gateway) for vision triage.
 
