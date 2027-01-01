@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { ApiConfig } from "./config.js";
 
 const SpeciesPredictionSchema = z.object({
+  observed_features: z.array(z.string()).max(8).optional().default([]),
+  lookalike_check: z.string().optional().default(""),
   common_name: z.string().min(1),
   scientific_name: z.string().min(1),
   local_name_bn: z.string().optional().default(""),
@@ -50,10 +52,17 @@ export async function identifySpeciesViaGateway(
   const dataUrl = `data:${mimeType};base64,${imageBuffer.toString("base64")}`;
 
   const systemPrompt = [
-    "You are an expert naturalist assisting Tarakeshwar Green Mates (West Bengal, India) compile a People's Biodiversity Register.",
-    "Identify the primary organism in the photo. Respond with ONLY valid JSON matching this exact shape (no markdown fences):",
-    '{"common_name":"...","scientific_name":"...","local_name_bn":"...","taxon_group":"bird|butterfly|flora|reptile|mammal|insect|amphibian|other","conservation_status":"LC|NT|VU|EN|CR|DD","confidence":0.0,"key_traits":["..."],"alternatives":[{"common_name":"...","scientific_name":"...","confidence":0.0}]}',
-    "Be honest and conservative with confidence (0.0 to 1.0). If unclear, set confidence below 0.5.",
+    "You are a cautious expert wildlife & flora taxonomist helping Tarakeshwar Green Mates (West Bengal, India) compile a People's Biodiversity Register.",
+    "STEP 1 (before naming): carefully list visible diagnostic traits in observed_features (head shape, neck, eye stripe/pupil, dorsal scale pattern — chain-links vs wavy bands vs stripes vs rings — wing venation/spots, tail, beak/legs, leaf margin).",
+    "STEP 2: compare the closest West Bengal / Indian lookalike species in lookalike_check (e.g., Saw-scaled Viper vs Russell's Viper vs Common Krait vs Wolf Snake; Bronzeback vs Trinket vs Striped Keelback; Common Mormon vs Great Mormon female).",
+    "STEP 3: ignore any captions or text printed on books/screens if present; identify strictly from anatomy/markings of the organism itself.",
+    "CALIBRATION RULES (critical for safety & data quality):",
+    "- Be strictly conservative with confidence (0.0 to 1.0).",
+    "- Cap confidence <= 0.70 whenever the photo is of a screen/book page (moiré), blurry, heavily cropped, juvenile, or a tricky snake/lookalike species.",
+    "- Only output >= 0.90 when unmistakable diagnostic features are razor clear.",
+    "- Always populate 1-3 realistic lookalike alternatives when confidence < 0.90.",
+    "Respond with ONLY valid JSON matching this exact field order (no markdown fences):",
+    '{"observed_features":["..."],"lookalike_check":"...","common_name":"...","scientific_name":"...","local_name_bn":"...","taxon_group":"bird|butterfly|flora|reptile|mammal|insect|amphibian|other","conservation_status":"LC|NT|VU|EN|CR|DD","confidence":0.0,"key_traits":["..."],"alternatives":[{"common_name":"...","scientific_name":"...","confidence":0.0}]}',
   ].join("\n");
 
   const userText = `Habitat: ${context.habitat}. Rough region: West Bengal, India (~${context.lat.toFixed(2)}, ${context.lng.toFixed(2)}). Observer notes: ${context.notes || "none"}.`;
@@ -98,13 +107,20 @@ export async function identifySpeciesViaGateway(
   const cleaned = rawContent.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
   const parsed = SpeciesPredictionSchema.parse(JSON.parse(cleaned));
 
+  // Merge lookalike diagnostic note into key_traits so reviewers see it immediately without a schema change.
+  const mergedTraits = [...parsed.key_traits];
+  if (parsed.lookalike_check && mergedTraits.length < 6) {
+    mergedTraits.push(`Check: ${parsed.lookalike_check.slice(0, 140)}`);
+  }
+  const prediction: SpeciesPrediction = { ...parsed, key_traits: mergedTraits };
+
   const pt = Number(json.usage?.prompt_tokens ?? 300);
   const ct = Number(json.usage?.completion_tokens ?? 120);
   // Rough Gemini 2.5 Flash rate ($0.15/1M in, $0.60/1M out)
   const costUsd = Number(((pt / 1_000_000) * 0.15 + (ct / 1_000_000) * 0.6).toFixed(6));
 
   return {
-    prediction: parsed,
+    prediction,
     modelServed: json.model ?? cfg.aiVisionModel,
     costUsd,
     latencyMs: Date.now() - startedAt,
