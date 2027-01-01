@@ -19,7 +19,7 @@ import {
   saveCachedSpecies,
 } from "./db";
 import { extractExif } from "./exif";
-import { Icon } from "./icons";
+import { AranyaMark, Icon } from "./icons";
 import { Lightbox } from "./Lightbox";
 import { type LightboxState, type OverrideDraft, statusMeta, type Tab, type ThemeMode } from "./types";
 
@@ -469,9 +469,12 @@ export default function App() {
   if (loadingAuth) {
     return (
       <div className="splash">
-        <div className="brand-mark"><img src="/aranya-logo.png" alt="Aranya emblem" /></div>
-        <span className="wordmark-bn" lang="bn">অরণ্য</span>
-        <span className="wordmark-latin">Aranya</span>
+        <AranyaMark size={60} />
+        <div className="brand-wordmark-row" aria-label="Aranya">
+          <span className="wordmark-bn" lang="bn">অরণ্য</span>
+          <span className="wordmark-sep">·</span>
+          <span className="wordmark-latin">Aranya</span>
+        </div>
       </div>
     );
   }
@@ -512,10 +515,11 @@ export default function App() {
       <div className={`app-shell ${tab === "map" ? "shell-map" : ""}`}>
         <header className="topbar">
           <div className="brand">
-            <div className="brand-mark"><img src="/aranya-logo.png" alt="Aranya emblem" /></div>
+            <span className="brand-mark"><AranyaMark size={34} /></span>
             <div className="brand-text">
               <h1 className="brand-wordmark-row" aria-label="Aranya">
                 <span className="wordmark-bn" lang="bn">অরণ্য</span>
+                <span className="wordmark-sep" aria-hidden="true">·</span>
                 <span className="wordmark-latin">Aranya</span>
               </h1>
               <div className="sub">

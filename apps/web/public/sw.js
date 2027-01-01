@@ -1,5 +1,5 @@
-const CACHE_NAME = "gm-field-shell-v18";
-const APP_SHELL = ["/", "/manifest.json", "/aranya-logo.png", "/favicon-64.png", "/apple-touch-icon.png", "/icon.svg"];
+const CACHE_NAME = "gm-field-shell-v19";
+const APP_SHELL = ["/", "/manifest.json", "/favicon-64.png", "/apple-touch-icon.png", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

@@ -1,5 +1,5 @@
 import React from "react";
-import { Icon } from "../icons";
+import { AranyaMark, Icon } from "../icons";
 import type { ThemeMode } from "../types";
 
 interface AuthViewProps {
@@ -65,12 +65,13 @@ export function AuthView({
 
       <section className="plate auth-card">
         <div className="brand auth-brand">
-          <div className="brand-mark">
-            <img src="/aranya-logo.png" alt="Aranya emblem" />
-          </div>
+          <span className="brand-mark">
+            <AranyaMark size={46} />
+          </span>
           <div className="brand-text">
             <h1 className="brand-wordmark-row" aria-label="Aranya">
               <span className="wordmark-bn" lang="bn">অরণ্য</span>
+              <span className="wordmark-sep" aria-hidden="true">·</span>
               <span className="wordmark-latin">Aranya</span>
             </h1>
             <div className="sub">by Tarakeshwar Green Mates</div>

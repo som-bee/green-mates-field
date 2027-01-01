@@ -7,6 +7,53 @@ interface IconProps {
 }
 
 /**
+ * Transparent minimal botanical crest for Aranya (Wetland Crest).
+ * Adapts natively to Field Archive Dark and Herbarium Light via CSS variables.
+ */
+export function AranyaMark({ size = 34, className }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      <path
+        d="M9.6 29.8 A16.4 16.4 0 1 1 38.4 29.8"
+        stroke="var(--ink)"
+        strokeWidth="2.05"
+        strokeLinecap="round"
+      />
+      <path
+        d="M8.8 34.4 Q16.4 31.8 24 34.4 T39.2 34.4"
+        stroke="var(--accent)"
+        strokeWidth="1.95"
+        strokeLinecap="round"
+      />
+      <path
+        d="M24 31.2 C24 21.4 29.6 15.6 34.8 15 C34 22.2 29.6 27.8 24 31.2 Z"
+        fill="var(--accent)"
+        fillOpacity="0.2"
+        stroke="var(--accent)"
+        strokeWidth="1.95"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M24 31.2 C23.2 23.2 18.8 17.8 13.8 17.2 C14.3 23.8 18.4 28.4 24 31.2 Z"
+        stroke="var(--ink)"
+        strokeWidth="2.05"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="24" cy="12.6" r="2.65" fill="var(--ochre)" />
+    </svg>
+  );
+}
+
+/**
  * Uniform 1.75px stroke line icons — keeps UI cohesive across iOS, Android, and Windows
  * without relying on mismatched OS emojis.
  */
