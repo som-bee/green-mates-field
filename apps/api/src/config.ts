@@ -63,7 +63,7 @@ export function loadConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
     localMediaDir: process.env.LOCAL_MEDIA_DIR ?? path.resolve(process.cwd(), "media"),
     aiGatewayUrl: (process.env.AI_GATEWAY_URL ?? "https://ai.sombee.dev").replace(/\/+$/, ""),
     aiGatewayAgentToken: process.env.AI_GATEWAY_AGENT_TOKEN ?? "",
-    aiVisionModel: process.env.AI_VISION_MODEL ?? "gemini-2.5-flash",
+    aiVisionModel: process.env.AI_VISION_MODEL ?? "gemini-3-flash-preview",
     aiConfidenceFasttrack: Math.min(1, Math.max(0, Number(process.env.AI_CONFIDENCE_FASTTRACK ?? "0.85"))),
     ntfyUrl: process.env.NTFY_URL ?? "",
     ntfyToken: process.env.NTFY_TOKEN ?? "",

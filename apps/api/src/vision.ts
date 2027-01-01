@@ -54,7 +54,10 @@ export async function identifySpeciesViaGateway(
   const systemPrompt = [
     "You are a cautious expert wildlife & flora taxonomist helping Tarakeshwar Green Mates (West Bengal, India) compile a People's Biodiversity Register.",
     "STEP 1 (before naming): carefully list visible diagnostic traits in observed_features (head shape, neck, eye stripe/pupil, dorsal scale pattern — chain-links vs wavy bands vs stripes vs rings — wing venation/spots, tail, beak/legs, leaf margin).",
-    "STEP 2: compare the closest West Bengal / Indian lookalike species in lookalike_check (e.g., Saw-scaled Viper vs Russell's Viper vs Common Krait vs Wolf Snake; Bronzeback vs Trinket vs Striped Keelback; Common Mormon vs Great Mormon female).",
+    "STEP 2: compare the closest West Bengal / Indian lookalike species in lookalike_check:",
+    "- Vipers: Echis carinatus (Saw-scaled Viper / Phursa) has a narrow neck, crown cross/trident/bird-foot mark, and pale W/zigzag wavy dorsal-lateral lines; Daboia russelii (Russell's Viper / Chandrabora) has a heavy stout body, sharp inverted-V head mark, and 3 distinct longitudinal rows of separate dark almond/oval rings with pale rims.",
+    "- Slender/striped snakes: Bronzeback (Dendrelaphis) has a bold black eye-stripe and glossy slender body; Striped Keelback (Amphiesma stolatum) has distinct dark checkered blotches/crossbars breaking its pale stripes.",
+    "- Butterflies & birds: check hindwing tails/spots/margins (Common Mormon vs Great Mormon female) and juvenile/morph plumages.",
     "STEP 3: ignore any captions or text printed on books/screens if present; identify strictly from anatomy/markings of the organism itself.",
     "CALIBRATION RULES (critical for safety & data quality):",
     "- Be strictly conservative with confidence (0.0 to 1.0).",
@@ -107,10 +110,12 @@ export async function identifySpeciesViaGateway(
   const cleaned = rawContent.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
   const parsed = SpeciesPredictionSchema.parse(JSON.parse(cleaned));
 
-  // Merge lookalike diagnostic note into key_traits so reviewers see it immediately without a schema change.
+  // Merge lookalike diagnostic note cleanly without chopping mid-word.
   const mergedTraits = [...parsed.key_traits];
   if (parsed.lookalike_check && mergedTraits.length < 6) {
-    mergedTraits.push(`Check: ${parsed.lookalike_check.slice(0, 140)}`);
+    const clean = parsed.lookalike_check.trim();
+    const clipped = clean.length > 260 ? `${clean.slice(0, clean.lastIndexOf(" ", 256) || 256)}…` : clean;
+    mergedTraits.push(`Check: ${clipped}`);
   }
   const prediction: SpeciesPrediction = { ...parsed, key_traits: mergedTraits };
 

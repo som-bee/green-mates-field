@@ -1186,7 +1186,41 @@ export default function App() {
 
                       {traits.length > 0 && (
                         <div className="chips">
-                          {traits.map((t) => <span key={t} className="badge">{t}</span>)}
+                          {traits.map((t) => (
+                            <span
+                              key={t}
+                              className={t.startsWith("Check:") ? "trait-note" : "badge"}
+                            >
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {Array.isArray(item.ai_alternatives) && item.ai_alternatives.length > 0 && (
+                        <div className="row" style={{ gap: 6 }}>
+                          <span className="faint" style={{ marginRight: 2 }}>Alternatives:</span>
+                          {(item.ai_alternatives as { common_name: string; scientific_name: string; confidence: number }[]).map((alt) => (
+                            <button
+                              key={`${alt.scientific_name}-${alt.common_name}`}
+                              type="button"
+                              className="chip"
+                              style={{ minHeight: 30, padding: "4px 10px", fontSize: "0.74rem" }}
+                              onClick={() =>
+                                setOverrideDraft((p) => ({
+                                  ...p,
+                                  [id]: {
+                                    common: alt.common_name,
+                                    sci: alt.scientific_name,
+                                    taxon: String(item.ai_taxon || "other"),
+                                  },
+                                }))
+                              }
+                              title={`Fill override with ${alt.scientific_name}`}
+                            >
+                              {alt.common_name} <span className="mono faint">{Math.round(Number(alt.confidence) * 100)}%</span>
+                            </button>
+                          ))}
                         </div>
                       )}
 
