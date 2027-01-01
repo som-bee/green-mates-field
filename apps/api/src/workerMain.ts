@@ -5,7 +5,7 @@ import { runWorkerTick } from "./worker.js";
 
 async function main() {
   const cfg = loadConfig();
-  const pool = createPool(cfg.databaseUrl);
+  const pool = createPool(cfg.databaseUrl, { max: cfg.dbPoolMax, sslCaPath: cfg.dbSslCaPath });
   const storage = createStorage(cfg);
   await runMigrations(pool);
 

@@ -90,7 +90,7 @@ async function notifyNtfy(cfg: ApiConfig, title: string, msg: string): Promise<v
 
 export async function buildApiServer(pool: Pool, storage: MediaStorage, cfg: ApiConfig) {
   const app = Fastify({ logger: false, trustProxy: cfg.trustProxy, bodyLimit: 10 * 1024 * 1024 });
-  const eventHub = new FieldEventHub(cfg.databaseUrl);
+  const eventHub = new FieldEventHub(cfg.databaseUrl, cfg.dbSslCaPath);
   eventHub.start();
   app.addHook("onClose", async () => {
     await eventHub.close();

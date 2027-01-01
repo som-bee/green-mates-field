@@ -1,12 +1,28 @@
-import { Pool } from "pg";
+import fs from "node:fs";
+import { Pool, type PoolConfig } from "pg";
 
-export function createPool(connectionString: string): Pool {
-  return new Pool({
+export function buildPgConfig(connectionString: string, opts: { max?: number; sslCaPath?: string } = {}): PoolConfig {
+  const caPath = opts.sslCaPath || process.env.DB_SSL_CA_PATH || "";
+  if (caPath && fs.existsSync(caPath)) {
+    const cleaned = connectionString.replace(/([?&])sslmode=[^&]*&?/g, "$1").replace(/[?&]$/, "");
+    return {
+      connectionString: cleaned,
+      ssl: { ca: fs.readFileSync(caPath, "utf8"), rejectUnauthorized: true },
+      max: opts.max ?? 5,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+    };
+  }
+  return {
     connectionString,
-    max: 10,
+    max: opts.max ?? 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 8_000,
-  });
+  };
+}
+
+export function createPool(connectionString: string, opts: { max?: number; sslCaPath?: string } = {}): Pool {
+  return new Pool(buildPgConfig(connectionString, opts));
 }
 
 // Starter West Bengal / Hooghly / Tarakeshwar local species catalog (expandable via UI/API)

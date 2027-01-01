@@ -8,7 +8,7 @@ async function main() {
   if (cfg.sessionSecret.startsWith("dev-session-secret")) {
     console.warn("[warn] Using default SESSION_SECRET. Set a strong secret in production!");
   }
-  const pool = createPool(cfg.databaseUrl);
+  const pool = createPool(cfg.databaseUrl, { max: cfg.dbPoolMax, sslCaPath: cfg.dbSslCaPath });
   const storage = createStorage(cfg);
   await runMigrations(pool);
 

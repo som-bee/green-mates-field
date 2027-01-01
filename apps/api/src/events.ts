@@ -1,4 +1,5 @@
 import pg, { type Pool, type PoolClient } from "pg";
+import { buildPgConfig } from "./db.js";
 
 export const GMF_EVENT_CHANNEL = "gmf_events";
 
@@ -39,7 +40,10 @@ export class FieldEventHub {
   private closed = false;
   private backoffMs = 1000;
 
-  constructor(private readonly databaseUrl: string) {}
+  constructor(
+    private readonly databaseUrl: string,
+    private readonly sslCaPath = ""
+  ) {}
 
   public start(): void {
     if (this.closed) return;
@@ -69,7 +73,12 @@ export class FieldEventHub {
 
   private async connect(): Promise<void> {
     if (this.closed) return;
-    const client = new pg.Client({ connectionString: this.databaseUrl });
+    const cfg = buildPgConfig(this.databaseUrl, { sslCaPath: this.sslCaPath });
+    const client = new pg.Client({
+      connectionString: cfg.connectionString,
+      ssl: cfg.ssl,
+      connectionTimeoutMillis: cfg.connectionTimeoutMillis,
+    });
     this.client = client;
 
     client.on("notification", (msg) => {

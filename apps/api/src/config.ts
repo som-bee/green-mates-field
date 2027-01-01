@@ -9,6 +9,8 @@ export interface ApiConfig {
   sessionSecret: string;
   bootstrapCoordinatorEmail: string;
   databaseUrl: string;
+  dbSslCaPath: string;
+  dbPoolMax: number;
   r2AccountId: string;
   r2Bucket: string;
   r2AccessKeyId: string;
@@ -51,6 +53,8 @@ export function loadConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
     sessionSecret: process.env.SESSION_SECRET ?? "dev-session-secret-change-me-32chars",
     bootstrapCoordinatorEmail: (process.env.BOOTSTRAP_COORDINATOR_EMAIL ?? "").trim().toLowerCase(),
     databaseUrl: process.env.DATABASE_URL ?? "postgres://greenmates:change-me@localhost:5432/greenmates",
+    dbSslCaPath: process.env.DB_SSL_CA_PATH ?? "",
+    dbPoolMax: Math.max(1, Math.min(20, Number(process.env.DB_POOL_MAX ?? "10"))),
     r2AccountId: process.env.R2_ACCOUNT_ID ?? "",
     r2Bucket: process.env.R2_BUCKET ?? "green-mates-field",
     r2AccessKeyId: process.env.R2_ACCESS_KEY_ID ?? "",
