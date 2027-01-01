@@ -64,12 +64,15 @@ export function AuthView({
       </section>
 
       <section className="plate auth-card">
-        <div className="brand" style={{ marginBottom: 20 }}>
+        <div className="brand auth-brand">
           <div className="brand-mark">
-            <img src="/icon.svg" alt="" />
+            <img src="/aranya-logo.png" alt="Aranya emblem" />
           </div>
           <div className="brand-text">
-            <h1 className="wordmark">Aranya</h1>
+            <h1 className="brand-wordmark-row" aria-label="Aranya">
+              <span className="wordmark-bn" lang="bn">অরণ্য</span>
+              <span className="wordmark-latin">Aranya</span>
+            </h1>
             <div className="sub">by Tarakeshwar Green Mates</div>
           </div>
         </div>

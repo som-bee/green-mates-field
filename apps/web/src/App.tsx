@@ -469,8 +469,9 @@ export default function App() {
   if (loadingAuth) {
     return (
       <div className="splash">
-        <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
-        <span className="wordmark" style={{ fontSize: "1.3rem" }}>Aranya</span>
+        <div className="brand-mark"><img src="/aranya-logo.png" alt="Aranya emblem" /></div>
+        <span className="wordmark-bn" lang="bn">অরণ্য</span>
+        <span className="wordmark-latin">Aranya</span>
       </div>
     );
   }
@@ -511,9 +512,12 @@ export default function App() {
       <div className={`app-shell ${tab === "map" ? "shell-map" : ""}`}>
         <header className="topbar">
           <div className="brand">
-            <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
+            <div className="brand-mark"><img src="/aranya-logo.png" alt="Aranya emblem" /></div>
             <div className="brand-text">
-              <h1 className="wordmark">Aranya</h1>
+              <h1 className="brand-wordmark-row" aria-label="Aranya">
+                <span className="wordmark-bn" lang="bn">অরণ্য</span>
+                <span className="wordmark-latin">Aranya</span>
+              </h1>
               <div className="sub">
                 {user.displayName} · <span style={{ textTransform: "capitalize" }}>{user.role}</span>
               </div>
