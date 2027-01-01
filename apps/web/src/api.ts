@@ -15,10 +15,15 @@ export class HttpError extends Error {
 }
 
 async function reqJson<T>(url: string, opts: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = { ...(opts.headers as Record<string, string> | undefined) };
+  // Fastify 5 rejects empty bodies when Content-Type: application/json is set (e.g. DELETE, POST without body).
+  if (opts.body !== undefined && !("Content-Type" in headers)) {
+    headers["Content-Type"] = "application/json";
+  }
   const res = await fetch(url, {
     credentials: "include",
-    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
     ...opts,
+    headers,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new HttpError((data as { error?: string }).error || `HTTP ${res.status}`, res.status);
