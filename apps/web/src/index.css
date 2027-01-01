@@ -155,9 +155,9 @@ button, a, select { touch-action: manipulation; }
   white-space: nowrap;
 }
 .wordmark-sep {
-  color: var(--faint);
-  font-size: 0.72rem;
-  opacity: 0.65;
+  color: var(--muted);
+  font-size: 0.8rem;
+  opacity: 0.78;
 }
 .mono {
   font-family: var(--mono);

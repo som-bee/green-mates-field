@@ -17,14 +17,20 @@ flowchart LR
 
 For full component maps, sighting lifecycle sequence/state diagrams, RBAC matrix, connection budgets, and ops automation, see **[docs/architecture.md](docs/architecture.md)**.
 
+## Screenshots
+
+| Field Archive Dark (Sign-In & Identity) | Herbarium Light (Capture Studio) |
+| :---: | :---: |
+| ![Aranya Field Archive Dark sign-in screen](docs/screenshots/auth-dark.png) | ![Aranya Herbarium Light capture studio](docs/screenshots/capture-light.jpg) |
+
 ## Key Features
-- **Offline-first capture:** On-device JPEG **EXIF GPS & capture date extraction** before Canvas compression (`~1600px` WebP/JPEG), dual Camera + Gallery inputs, habitat swipe rail, `IndexedDB` v2 queue (with cold-start cached auth/log + 25s retry loop), and **idempotent sync** (`UNIQUE(client_uuid)`).
-- **Real-time SSE updates:** PostgreSQL `LISTEN/NOTIFY` -> `GET /api/events` (Cloudflare-safe heartbeats) pushes live `UPLOADED -> AI_PROCESSING -> AI_SUGGESTED / NEEDS_REVIEW / VERIFIED / DELETED` transitions to **My Log**, **Review**, **Map**, and **PBR**.
-- **Cloudflare R2 object storage:** Direct presigned `PUT` uploads bypass Pi disk wear and tunnel caps. Worker strips EXIF metadata with `sharp`, writes display/thumb/`1024px` AI WebP variants, computes **64-bit perceptual `dHash`** for duplicate detection, and deletes the raw upload.
-- **Diagnostic-first AI vision via `ai.sombee.dev`:** Calls **`gemini-3-flash-preview`** with a scoped Ed25519 JWT (4-day auto-rotation cron). Enforces `observed_features -> lookalike_check -> common_name` reasoning, Indian viper/lookalike traits, strict `<= 0.70` confidence cap on book/screen/lookalike photos, wrapped lookalike notes, **1-tap `Alternatives` override chips**, and **`Re-run AI`** (`x-cache: bypass`).
-- **Interactive spatial map:** Free dark-filtered OpenStreetMap tiles with screen-space clustering and **radial thumbnail spiderfy**, plus conservation GPS fuzzing (`~1.6 km` grid) for `NT`/`VU`/`EN`/`CR` species.
-- **Human-in-the-loop review & AI Eval:** Pinch-zoom **Lightbox** (`1x-5x`), offline cached Bengali/English/scientific **Species Guide & autocomplete**, `dHash` duplicate warning badges, role-safe hard **`DELETE`** (with R2 cleanup + live SSE), and an **AI Accuracy & Telemetry** dashboard (Top-1 accuracy %, per-taxon latency/cost, confusion pairs).
-- **Managed cloud DB & backups:** **Aiven PostgreSQL 18.7 + PostGIS 3.6.4** with strict CA TLS (`rejectUnauthorized: true`) and weekly gzipped `pg_dump` backups straight to R2 (`< 1 MB` total for 4 snapshots per DB).
+- **Dual editorial UI & offline-first capture:** **Field Archive Dark** and **Herbarium Light** themes (`Tiro Bangla` **`অরণ্য`** + `Fraunces` + `Instrument Sans` + `JetBrains Mono` + custom **Wetland Crest** vector mark). On-device JPEG **EXIF GPS & capture date extraction** before Canvas compression (`~1600px` WebP/JPEG), dual Camera + Gallery inputs, habitat swipe rail, `IndexedDB` v2 queue (with cold-start cached auth/log + 25s retry loop), and **idempotent sync** (`UNIQUE(client_uuid)`).
+- **Real-time SSE updates:** PostgreSQL `LISTEN/NOTIFY` -> `GET /api/events` (Cloudflare-safe heartbeats) pushes live `UPLOADED -> AI_PROCESSING -> AI_SUGGESTED / NEEDS_REVIEW / VERIFIED / DELETED` transitions to **Log**, **Review**, **Map**, and **PBR**.
+- **Cloudflare R2 object storage:** Direct presigned `PUT` uploads bypass Pi disk wear and tunnel caps. Worker strips EXIF metadata with `sharp`, writes display/thumb/`1024px` AI WebP variants, computes **64-bit perceptual `dHash`** for duplicate detection (`Hamming <= 12`, catches handheld re-shots), and deletes the raw upload.
+- **Diagnostic-first AI vision via `ai.sombee.dev`:** Calls **`gemini-3-flash-preview`** with a scoped Ed25519 JWT (4-day auto-rotation cron). Enforces `observed_features -> lookalike_check -> common_name` reasoning, Indian viper/lookalike traits, strict `<= 0.70` confidence cap on book/screen/lookalike photos, wrapped lookalike notes, **1-tap `Alternatives` override chips**, and **`Re-run`** (`x-cache: bypass`).
+- **Theme-aware spatial map:** Dual-theme OpenStreetMap tiles (dark filter / warm paper filter) with screen-space clustering and **radial thumbnail spiderfy**, plus conservation GPS fuzzing (`~1.6 km` grid) for `NT`/`VU`/`EN`/`CR` species.
+- **Human-in-the-loop review & AI Eval:** Pinch-zoom **Lightbox** (`1x-5x`), offline cached Bengali/English/scientific **Species Guide & autocomplete**, `dHash` duplicate warning badges, collapsible Override drawer, role-safe hard **`DELETE`** (with R2 cleanup + live SSE), and an **AI Accuracy & Telemetry** dashboard (Top-1 accuracy %, per-taxon latency/cost, confusion pairs).
+- **Smart PWA caching & managed cloud DB:** Explicit `Cache-Control` headers (`no-store` for `sw.js`, `index.html`, and `manifest.json`; `immutable` 1-year caching for hashed `/assets/*`), backed by **Aiven PostgreSQL 18.7 + PostGIS 3.6.4** with strict CA TLS (`rejectUnauthorized: true`) and weekly gzipped `pg_dump` backups straight to R2 (`< 1 MB` total for 4 snapshots per DB).
 
 ## Local Development
 

@@ -69,11 +69,11 @@ export function AuthView({
             <AranyaMark size={46} />
           </span>
           <div className="brand-text">
-            <h1 className="brand-wordmark-row" aria-label="Aranya">
+            <div className="brand-wordmark-row" aria-label="Aranya">
               <span className="wordmark-bn" lang="bn">অরণ্য</span>
               <span className="wordmark-sep" aria-hidden="true">·</span>
               <span className="wordmark-latin">Aranya</span>
-            </h1>
+            </div>
             <div className="sub">by Tarakeshwar Green Mates</div>
           </div>
         </div>
